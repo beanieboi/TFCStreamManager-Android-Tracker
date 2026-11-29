@@ -181,10 +181,7 @@ class MainActivity : AppCompatActivity() {
         binding.calibrate.setOnClickListener { startCalibration() }
         binding.zoomOut.setOnClickListener { stepZoom(-ZOOM_STEP) }
         binding.zoomIn.setOnClickListener { stepZoom(ZOOM_STEP) }
-        binding.side.setOnClickListener {
-            settings.side = Side.entries[(settings.side.ordinal + 1) % Side.entries.size]
-            renderSetup()
-        }
+        binding.side.setOnClickListener { setSide(Side.entries[(settings.side.ordinal + 1) % Side.entries.size]) }
         renderSetup()
 
         lifecycleScope.launch { discovery.server.collect { renderStatus() } }
@@ -355,8 +352,10 @@ class MainActivity : AppCompatActivity() {
 
     /** Settings passed as adb extras (see [TrackerSettings]); true if any were. */
     private fun applySettings(intent: Intent): Boolean {
+        val side = settings.side
         val applied = settings.apply(intent)
         if (applied.isNotEmpty()) Log.i(TAG, "settings from intent: ${applied.joinToString()}")
+        if (settings.side != side) scoreSync.forget()
         return applied.isNotEmpty()
     }
 
@@ -497,6 +496,24 @@ class MainActivity : AppCompatActivity() {
                 override val calibration get() = calibrator?.status ?: this@MainActivity.calibration
                 override val rotation get() = stats?.rotation?.degrees ?: settings.rotation.degrees
                 override val sync get() = syncStatus
+
+                override val side get() = settings.side.name.lowercase()
+
+                override fun side(name: String) =
+                    runOnUiThread { Side.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }?.let(::setSide) }
+
+                override val resolution get() = camera.openSize?.let { "${it.width}x${it.height}" }
+                override val resolutions get() = camera.frameSizes().map { "${it.width}x${it.height}" }
+
+                override fun resolution(width: Int) =
+                    runOnUiThread {
+                        settings.frameWidth = width
+                        camera.setFrameWidth(width)
+                        // The camera reopens and loses its focus; focus again at the next reading.
+                        needsFocus = true
+                        Log.i(TAG, "frame width $width")
+                    }
+
                 override val manual get() = this@MainActivity.manual?.toString()
                 override val exposureInfo get() = exposureInfo()
 
@@ -612,6 +629,16 @@ class MainActivity : AppCompatActivity() {
         needsFocus = true
     }
 
+    /** The team this end counts for; the score goes out again for it. Main thread. */
+    private fun setSide(side: Side) {
+        if (side != settings.side) {
+            settings.side = side
+            scoreSync.forget()
+            Log.i(TAG, "side $side")
+        }
+        renderSetup()
+    }
+
     private fun renderSetup() {
         binding.side.text = getString(R.string.side_button, settings.side.name.lowercase())
         renderStatus()
@@ -691,6 +718,7 @@ class MainActivity : AppCompatActivity() {
             }
         // No preview: nobody looks at the phone during operations, and the stream and its drawing
         // cost a camera stream and the GPU. The debug page shows the picture.
+        camera.setFrameWidth(settings.frameWidth)
         camera.start(analyzer, settings.zoom) { onCameraBound() }
     }
 

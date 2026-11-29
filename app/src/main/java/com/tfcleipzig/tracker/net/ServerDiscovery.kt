@@ -70,15 +70,22 @@ class ServerDiscovery(
         val cb =
             object : NsdManager.ServiceInfoCallback {
                 override fun onServiceUpdated(updated: NsdServiceInfo) {
-                    val addresses = updated.hostAddresses
+                    // Link-local IPv6 (fe80::…%wlan0) carries a scope OkHttp rejects, and the
+                    // server sometimes announces only that while it waits for IPv4: keep the last URL.
+                    val addresses = updated.hostAddresses.filterNot { it.isLinkLocalAddress }
                     val host = (addresses.firstOrNull { it is Inet4Address } ?: addresses.firstOrNull())?.hostAddress ?: return
                     val url =
-                        HttpUrl
-                            .Builder()
-                            .scheme("http")
-                            .host(host)
-                            .port(updated.port)
-                            .build()
+                        runCatching {
+                            HttpUrl
+                                .Builder()
+                                .scheme("http")
+                                .host(host.substringBefore('%'))
+                                .port(updated.port)
+                                .build()
+                        }.getOrElse {
+                            Log.w(TAG, "unusable server address $host: ${it.message}")
+                            return
+                        }
                     if (url != _server.value) Log.i(TAG, "server at $url")
                     _server.value = url
                 }

@@ -8,10 +8,12 @@ import kotlin.math.sqrt
 
 /**
  * Reads the counters by their dots: every stone carries one round marker (white on the black
- * stones, pink on the green ones), renewed on 2026-11-22 so each one is clear. One dot is one
- * stone, so counting needs no run lengths:
+ * stones; on the green ones black since 2026-11-27, pink before), renewed on 2026-11-22
+ * so each one is clear. One dot is one stone, so counting needs no run lengths:
  *
- * 1. Dots: small round blobs that are bright and colourless (white) or clearly red (pink).
+ * 1. Dots: small round blobs that are bright and colourless (white) or clearly red (pink), or dark
+ *    and ringed by green face (black). A pink dot on green has no brightness contrast, only colour,
+ *    which the camera keeps at half resolution; a black one stands out by brightness alone.
  * 2. The counter row: the line most dots of one size sit on (the camera may be rolled a little).
  * 3. Bars: the row splits at its widest gap into the set bar (left, 5 stones) and the goal bar
  *    (right, 7 stones). Any other number of dots, and nothing is read: a hand, glare or something
@@ -96,8 +98,11 @@ class DotReader : CounterReader {
         line: StoneLine.Line? = null,
     ) = TableEndReader.Reading(null, null, null, line, null, null, listOf(problem))
 
+    /** White, pink and black dots (see the class comment). */
+    fun dots(frame: Frame): List<Dot> = lightDots(frame) + blackDots(frame)
+
     /** Bright colourless or clearly red pixels, grouped into small round blobs. */
-    fun dots(frame: Frame): List<Dot> {
+    private fun lightDots(frame: Frame): List<Dot> {
         val w = frame.width
         val h = frame.height
         val mask = BooleanArray(w * h)
@@ -112,9 +117,125 @@ class DotReader : CounterReader {
                 mask[y * w + x] = white || pink
             }
         }
+        return blobs(mask, w, h).filter { it.round && it.n in MIN_DOT_AREA..maxDotArea(w, h) }.map { it.dot }
+    }
+
+    /**
+     * Dark round blobs with green face all around: the black dots on the green stones. Dark means
+     * black, or clearly darker than the green face nearby: the stones under the lamp mirror it,
+     * and their dots come out grey (measured 90–100 on a face of 140). Only green pixels make up
+     * the comparison, so the black gaps between stones don't drag it down. The ring is what tells
+     * the dots from the black slot and the gaps.
+     */
+    private fun blackDots(frame: Frame): List<Dot> {
+        val w = frame.width
+        val h = frame.height
+        val face = faceLuma(frame)
+        // Hysteresis: a blob needs a clearly dark core and grows out to its edge, so a greyed dot
+        // gets its full size.
+        val core = BooleanArray(w * h)
+        val mask =
+            BooleanArray(w * h) {
+                val luma = frame.luma(it % w, it / w)
+                core[it] = luma < MAX_BLACK_LUMA || luma < face[it] * BLACK_RATIO
+                core[it] || luma < face[it] * BLACK_EDGE_RATIO
+            }
+        return blobs(mask, w, h, core)
+            .filter { it.seeded && it.round && it.n in MIN_DOT_AREA..maxDotArea(w, h) && ringedByGreen(frame, it) }
+            .map { it.dot }
+    }
+
+    /** Green face pixel: bright enough, U and V clearly below neutral. */
+    private fun isFace(
+        frame: Frame,
+        x: Int,
+        y: Int,
+    ) = frame.luma(x, y) >= MIN_FACE_LUMA && frame.u(x / 2, y / 2) - 128 <= -MIN_GREEN && frame.v(x / 2, y / 2) - 128 <= -MIN_GREEN
+
+    /**
+     * Mean luma of the green face pixels in the (2 [BLACK_WINDOW] + 1)² box around each pixel, or
+     * 0 where there are too few to tell ([MIN_FACE_SHARE] of the box).
+     */
+    private fun faceLuma(frame: Frame): FloatArray {
+        val w = frame.width
+        val h = frame.height
+        val stride = w + 1
+        val sums = LongArray(stride * (h + 1))
+        val counts = IntArray(stride * (h + 1))
+        for (y in 0 until h) {
+            var sum = 0L
+            var count = 0
+            for (x in 0 until w) {
+                if (isFace(frame, x, y)) {
+                    sum += frame.luma(x, y)
+                    count++
+                }
+                val i = (y + 1) * stride + x + 1
+                sums[i] = sums[i - stride] + sum
+                counts[i] = counts[i - stride] + count
+            }
+        }
+        return FloatArray(w * h) { i ->
+            val x = i % w
+            val y = i / w
+            val l = max(0, x - BLACK_WINDOW)
+            val t = max(0, y - BLACK_WINDOW)
+            val r = min(w, x + BLACK_WINDOW + 1)
+            val b = min(h, y + BLACK_WINDOW + 1)
+            val n = counts[b * stride + r] - counts[t * stride + r] - counts[b * stride + l] + counts[t * stride + l]
+            if (n < (r - l) * (b - t) * MIN_FACE_SHARE) {
+                0f
+            } else {
+                (sums[b * stride + r] - sums[t * stride + r] - sums[b * stride + l] + sums[t * stride + l]).toFloat() / n
+            }
+        }
+    }
+
+    /** Of [RING_SAMPLES] points just outside [b], how many are green face, clearly brighter than the blob. */
+    private fun ringedByGreen(
+        frame: Frame,
+        b: Blob,
+    ): Boolean {
+        val cx = b.sx.toFloat() / b.n
+        val cy = b.sy.toFloat() / b.n
+        val radius = max(b.r - b.l + 1, b.b - b.t + 1) / 2f + RING_GAP
+        var green = 0
+        for (i in 0 until RING_SAMPLES) {
+            val a = 2 * Math.PI * i / RING_SAMPLES
+            val x = (cx + radius * kotlin.math.cos(a)).roundToInt()
+            val y = (cy + radius * kotlin.math.sin(a)).roundToInt()
+            if (x !in 0 until frame.width || y !in 0 until frame.height) continue
+            if (isFace(frame, x, y)) green++
+        }
+        return green >= RING_SAMPLES * MIN_RING_GREEN
+    }
+
+    /** A connected blob of mask pixels: bounding box, pixel count and coordinate sums. */
+    private class Blob(
+        val l: Int,
+        val t: Int,
+        val r: Int,
+        val b: Int,
+        val n: Int,
+        val sx: Long,
+        val sy: Long,
+        /** Has a pixel of the seed mask (see [blobs]). */
+        val seeded: Boolean,
+    ) {
+        val round get() = (r - l + 1).let { bw -> (b - t + 1).let { bh -> bw <= 2 * bh && bh <= 2 * bw && n >= bw * bh * MIN_FILL } }
+        val dot get() = Dot(sx.toFloat() / n, sy.toFloat() / n, sqrt((r - l + 1).toFloat() * (b - t + 1)))
+    }
+
+    /** The 4-connected blobs of [mask], each marked whether it has a pixel of [seed]. */
+    private fun blobs(
+        mask: BooleanArray,
+        w: Int,
+        h: Int,
+        seed: BooleanArray? = null,
+    ): List<Blob> {
         val seen = BooleanArray(w * h)
         val stack = IntArray(w * h)
-        val dots = mutableListOf<Dot>()
+        val blobs = mutableListOf<Blob>()
         for (start in mask.indices) {
             if (!mask[start] || seen[start]) continue
             var l = w
@@ -125,6 +246,7 @@ class DotReader : CounterReader {
             var sx = 0L
             var sy = 0L
             var sp = 0
+            var seeded = seed == null
             stack[sp++] = start
             seen[start] = true
             while (sp > 0) {
@@ -132,6 +254,7 @@ class DotReader : CounterReader {
                 val x = i % w
                 val y = i / w
                 n++
+                if (!seeded && seed!![i]) seeded = true
                 sx += x
                 sy += y
                 if (x < l) l = x
@@ -143,12 +266,9 @@ class DotReader : CounterReader {
                 if (y > 0 && mask[i - w] && !seen[i - w]) push(stack, sp++, i - w, seen)
                 if (y < h - 1 && mask[i + w] && !seen[i + w]) push(stack, sp++, i + w, seen)
             }
-            val bw = r - l + 1
-            val bh = b - t + 1
-            val round = bw <= 2 * bh && bh <= 2 * bw && n >= bw * bh * MIN_FILL
-            if (round && n in MIN_DOT_AREA..maxDotArea(w, h)) dots += Dot(sx.toFloat() / n, sy.toFloat() / n, sqrt(bw.toFloat() * bh))
+            blobs += Blob(l, t, r, b, n, sx, sy, seeded)
         }
-        return dots
+        return blobs
     }
 
     private fun push(
@@ -372,6 +492,32 @@ class DotReader : CounterReader {
 
         /** Pink: V this far above neutral and above U. */
         const val MIN_RED = 14
+
+        /**
+         * Black dot pixels: darker than this. Measured 2026-11-27 at 6 ms iso 400: dot 20–45, green
+         * face 105–135, slot and gaps 5–60 (the ring check sorts those out).
+         */
+        const val MAX_BLACK_LUMA = 70
+
+        /**
+         * Or darker than this share of the green face within [BLACK_WINDOW] px, where face makes up
+         * at least [MIN_FACE_SHARE] of that box: a dot greyed by the lamp's reflection.
+         */
+        const val BLACK_RATIO = 0.85f
+
+        /** A dark core grows out to pixels darker than this share of the face: the dot's edge. */
+        const val BLACK_EDGE_RATIO = 0.92f
+        const val BLACK_WINDOW = 6
+        const val MIN_FACE_SHARE = 0.25f
+
+        /** The ring around a black dot: this many points, this far (px) outside the blob. */
+        const val RING_SAMPLES = 16
+        const val RING_GAP = 2f
+
+        /** A ring point is green face: this bright, U and V this far below neutral; most points must be. */
+        const val MIN_FACE_LUMA = 75
+        const val MIN_GREEN = 10
+        const val MIN_RING_GREEN = 0.6f
 
         /** Blob shape: area in pixels, share of its box filled. */
         const val MIN_DOT_AREA = 4

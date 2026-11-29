@@ -30,7 +30,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * The back camera through Camera2, delivering small YUV frames (≈640×480) to a [FrameSink].
+ * The back camera through Camera2, delivering YUV frames (≈640×480 unless [setFrameWidth]) to a [FrameSink].
  *
  * Frames are asked for, not streamed: while reading, one capture every [readIntervalNs]
  * (5 a second), so sensor and ISP rest in between. The WP5's camera ignores frame durations and
@@ -96,6 +96,14 @@ class CameraPipeline(
     )
 
     @Volatile private var settings = Settings()
+
+    /** Width of the frames asked for; the camera's nearest 4:3 YUV size not smaller ([frameSize]). */
+    @Volatile var frameWidth: Int = ANALYSIS_SIZE.width
+        private set
+
+    /** The size frames come at, once the camera is open. */
+    @Volatile var openSize: Size? = null
+        private set
 
     private val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private val cameraId: String? = manager.cameraIdList.firstOrNull { facing(it) == CameraCharacteristics.LENS_FACING_BACK }
@@ -286,17 +294,23 @@ class CameraPipeline(
 
     private fun facing(id: String) = manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING)
 
-    /** The YUV size closest to [ANALYSIS_SIZE] at 4:3, not smaller. */
-    private fun frameSize(): Size {
-        val sizes =
-            characteristics
-                ?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-                ?.getOutputSizes(ImageFormat.YUV_420_888)
-                .orEmpty()
-        return sizes
-            .filter { it.width * 3 == it.height * 4 && it.width >= ANALYSIS_SIZE.width }
-            .minByOrNull { it.width }
-            ?: ANALYSIS_SIZE
+    /** The camera's 4:3 YUV sizes up to [MAX_FRAME_WIDTH], smallest first. */
+    fun frameSizes(): List<Size> =
+        characteristics
+            ?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?.getOutputSizes(ImageFormat.YUV_420_888)
+            .orEmpty()
+            .filter { it.width * 3 == it.height * 4 && it.width <= MAX_FRAME_WIDTH }
+            .sortedBy { it.width }
+
+    /** Frames at the 4:3 size nearest [width], not smaller; reopens the camera if it is open. Main thread. */
+    fun setFrameWidth(width: Int) {
+        frameWidth = width
+        cameraHandler.post {
+            if (device == null) return@post
+            close()
+            open()
+        }
     }
 
     /** Tries [open] again a little later, e.g. after the camera was refused or lost. */
@@ -306,6 +320,12 @@ class CameraPipeline(
         cameraHandler.removeCallbacks(retryOpen)
         cameraHandler.postDelayed(retryOpen, RETRY_MS)
     }
+
+    /** The 4:3 YUV size nearest [frameWidth], not smaller. */
+    private fun frameSize(): Size =
+        frameSizes().filter { it.width >= frameWidth }.minByOrNull { it.width }
+            ?: frameSizes().lastOrNull()
+            ?: ANALYSIS_SIZE
 
     @SuppressLint("MissingPermission") // the activity asks for the camera before start()
     private fun open() {
@@ -360,6 +380,7 @@ class CameraPipeline(
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(s: CameraCaptureSession) {
                         session = s
+                        openSize = size
                         streaming = false
                         awbSettledAtMs = SystemClock.elapsedRealtime() + AWB_SETTLE_MS
                         Log.i(TAG, "camera open, ${size.width}x${size.height}")
@@ -388,6 +409,7 @@ class CameraPipeline(
         device = null
         reader?.close()
         reader = null
+        openSize = null
     }
 
     /**
@@ -517,6 +539,9 @@ class CameraPipeline(
 
     companion object {
         val ANALYSIS_SIZE = Size(640, 480)
+
+        /** Largest frames offered; reading a frame takes about 4× longer per doubling of the width. */
+        const val MAX_FRAME_WIDTH = 1920
 
         /** The zoom the reference photos in `testdata/` were taken at. */
         const val DEFAULT_ZOOM = 1.94f

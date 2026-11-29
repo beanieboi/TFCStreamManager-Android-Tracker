@@ -46,9 +46,17 @@
   <button id="hand" onclick="post('/hand?on=' + (state.hand ? 0 : 1))">hands on / moving</button>
 </div>
 
+<h2>Side</h2>
+<div class="row">
+  <span class="label">counts for</span>
+  <button id="side-home" onclick="post('/side?v=home')">home</button>
+  <button id="side-away" onclick="post('/side?v=away')">away</button>
+</div>
+
 <h2>Exposure</h2>
 <div class="row"><span class="label">time</span><input id="ns" type="range" min="0" max="1000" value="700"><span id="nsv" class="value"></span></div>
 <div class="row"><span class="label">iso</span><input id="iso" type="range" min="100" max="2400" step="50" value="800"><span id="isov" class="value"></span></div>
+<div class="row"><span class="label">frames</span><select id="res" onchange="post('/resolution?w=' + this.value.split('x')[0])"></select></div>
 <div class="row"><span class="label">zoom</span><input id="zoom" type="range" min="1" max="4" step="0.05" value="1.5"><span id="zoomv" class="value"></span></div>
 <div class="row" style="margin-top:6px">
   <button id="manual" onclick="setManual()">manual</button>
@@ -149,7 +157,7 @@ function refresh() {
     const r = s.reading;
     document.getElementById('reading').textContent =
       cell('goals') + '\n' + cell('sets') + '\n' + cell('timeouts') + '\n' +
-      'end      ' + (r.end ?? '?') + ' (settled ' + (s.end ?? '?') + ', score ' + r.endScore.toFixed(2) + ')\n' +
+      'end      ' + (r.end ?? '?') + ' (settled ' + (s.end ?? '?') + ', score ' + r.endScore.toFixed(2) + ')  side ' + (s.side ?? '?') + '\n' +
       'conf     ' + r.confidence.toFixed(2) + (r.problems.length ? '\n' + r.problems.join('\n') : '');
     document.getElementById('phone').textContent =
       'recording ' + (s.recording ? s.session + '  ' + s.frames + ' frames, ' + s.rawFrames + ' raw, ' + s.skipped + ' skipped' : 'off') + '\n' +
@@ -176,6 +184,15 @@ function refresh() {
     document.getElementById('rec').textContent = s.recording ? 'stop recording' : 'record';
     document.getElementById('sweep').className = s.sweep ? 'on' : '';
     document.getElementById('hold').className = s.hold ? 'warn' : '';
+    const res = document.getElementById('res');
+    const opts = (s.resolutions || []).join(',');
+    if (res.dataset.opts !== opts) {
+      res.dataset.opts = opts;
+      res.innerHTML = (s.resolutions || []).map(r => '<option>' + r + '</option>').join('');
+    }
+    if (s.resolution && document.activeElement !== res) res.value = s.resolution;
+    document.getElementById('side-home').className = s.side === 'home' ? 'on' : '';
+    document.getElementById('side-away').className = s.side === 'away' ? 'on' : '';
     document.getElementById('hold').textContent = s.hold ? 'held: tap to release' : 'hold';
   }).catch(() => {});
 }

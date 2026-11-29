@@ -72,6 +72,11 @@ class TrackerSettings(
         get() = prefs.getFloat(KEY_ZOOM, CameraPipeline.DEFAULT_ZOOM)
         set(value) = prefs.edit { putFloat(KEY_ZOOM, value) }
 
+    /** Requested frame width; the camera picks its nearest 4:3 size (see CameraPipeline.setFrameWidth). */
+    var frameWidth: Int
+        get() = prefs.getInt(KEY_FRAME_WIDTH, CameraPipeline.ANALYSIS_SIZE.width)
+        set(value) = prefs.edit { putInt(KEY_FRAME_WIDTH, value) }
+
     /**
      * Takes `side` (home/away) and `zoom` (float) extras from [intent], removing them.
      * Returns what was applied, for logs; unknown values are ignored.
@@ -109,5 +114,6 @@ class TrackerSettings(
         const val KEY_CALIBRATED = "calibrated"
         const val KEY_ROTATION = "rotation"
         const val KEY_HOLD = "hold"
+        const val KEY_FRAME_WIDTH = "frame_width"
     }
 }

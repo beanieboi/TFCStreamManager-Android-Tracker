@@ -66,6 +66,9 @@ else
 fi
 dsh pm grant "$PKG" android.permission.CAMERA
 dsh cmd package set-home-activity "$PKG/.MainActivity"
+# Android forgets the home choice when the home app crashes a few times in a row and then shows a
+# chooser. With the stock launcher off the tracker is the only home app and no chooser comes up.
+dsh pm disable-user --user 0 com.android.launcher3
 # The app shortens the screen timeout on battery so the camera stops and the phone lasts (PowerIdle).
 dsh appops set "$PKG" WRITE_SETTINGS allow
 # Lets the app light the screen when power comes back (PowerIdle).

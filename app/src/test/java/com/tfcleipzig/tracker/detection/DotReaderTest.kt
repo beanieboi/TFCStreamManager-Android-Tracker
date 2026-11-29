@@ -44,6 +44,23 @@ class DotReaderTest {
         assertEquals(emptyList<String>(), wrong)
     }
 
+    /** End B's dots on the green stones are black since 2026-11-27. */
+    @Test
+    fun readsBlackDotsOnGreenStones() {
+        val reader = DotReader()
+        val wrong = mutableListOf<String>()
+        for (goals in 0..7) {
+            for (sets in 0..3) {
+                val timeouts = (goals + sets) % 3
+                val r = reader.read(Drawing(goals, sets, timeouts, blackDots = true, noise = 8, seed = goals).frame())
+                if (Triple(r.goals, r.sets, r.timeouts) != Triple(goals, sets, timeouts)) {
+                    wrong += "$goals/$sets/$timeouts -> ${r.goals}/${r.sets}/${r.timeouts} ${r.problems}"
+                }
+            }
+        }
+        assertEquals(emptyList<String>(), wrong)
+    }
+
     /** A hand over the goal bar: dots missing, so no count rather than a wrong one. */
     @Test
     fun aCoveredStoneReadsNothing() {
@@ -61,6 +78,8 @@ class DotReaderTest {
         val seed: Int = 0,
         /** Leave out this goal stone's dot (counted from the left), as if covered. */
         val coverGoalStone: Int = -1,
+        /** Black dots on the green stones instead of pink ones. */
+        val blackDots: Boolean = false,
     ) {
         private val w = 640
         private val h = 480
@@ -128,7 +147,12 @@ class DotReaderTest {
             box(left + 1, c - p / 2 + 1, left + p - 1, c + p / 2 - 1, if (green) rgb(70, 190, 80) else rgb(20, 20, 20))
             if (!dot) return
             val r = p * 0.22f
-            val dotColour = if (green) rgb(235, 120, 150) else rgb(235, 235, 235)
+            val dotColour =
+                when {
+                    !green -> rgb(235, 235, 235)
+                    blackDots -> rgb(25, 30, 25)
+                    else -> rgb(235, 120, 150)
+                }
             for (y in (c - r).toInt()..(c + r).toInt()) {
                 for (x in (left + p / 2 - r).toInt()..(left + p / 2 + r).toInt()) {
                     val dx = x + 0.5f - (left + p / 2)

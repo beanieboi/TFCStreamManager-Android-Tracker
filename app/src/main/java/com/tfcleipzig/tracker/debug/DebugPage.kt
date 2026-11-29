@@ -40,6 +40,21 @@ class DebugPage(
 
         /** Last score sync with the server. */
         val sync: String
+
+        /** The team this end's goal bar counts for: "home" or "away". */
+        val side: String
+
+        fun side(name: String)
+
+        /** Frame size in use, e.g. "640x480"; null while the camera is closed. */
+        val resolution: String?
+
+        /** Frame sizes the camera offers, e.g. "1280x960". */
+        val resolutions: List<String>
+
+        /** Frames at the size nearest [width]; kept. */
+        fun resolution(width: Int)
+
         val sweeping: Boolean
 
         /** Manual sensor exposure, e.g. "8000 us iso 100"; null when auto. */
@@ -108,6 +123,8 @@ class DebugPage(
             "/hold" -> host.hold(p["on"] == "1")
             "/focus" -> host.focus(p["x"]?.toFloatOrNull(), p["y"]?.toFloatOrNull(), p["size"]?.toFloatOrNull())
             "/zoom" -> p["ratio"]?.toFloatOrNull()?.let(host::zoom)
+            "/side" -> p["v"]?.let(host::side)
+            "/resolution" -> p["w"]?.toIntOrNull()?.let(host::resolution)
             else -> return Response.notFound
         }
         return Response.json(state())
@@ -141,6 +158,9 @@ class DebugPage(
             put("calibration", host.calibration)
             put("rotation", host.rotation)
             put("sync", host.sync)
+            put("side", host.side)
+            put("resolution", host.resolution)
+            putJsonArray("resolutions") { host.resolutions.forEach { add(JsonPrimitive(it)) } }
             put("manual", host.manual)
             put("exposureInfo", host.exposureInfo)
             put("focus", host.focus)

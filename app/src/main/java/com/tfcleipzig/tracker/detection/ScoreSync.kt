@@ -44,6 +44,11 @@ class ScoreSync(
         if (pending == score) pending = null
     }
 
+    /** The server no longer has what was sent (the side changed): send the steady score again. */
+    fun forget() {
+        sent = null
+    }
+
     /** Sending [score] failed; it is offered again on the next steady frame. */
     fun failed(score: Score) {
         if (pending == score) pending = null
