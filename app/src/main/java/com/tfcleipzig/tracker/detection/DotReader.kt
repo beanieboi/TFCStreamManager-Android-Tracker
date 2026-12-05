@@ -56,7 +56,10 @@ class DotReader : CounterReader {
         val reach = (FREE_REACH * pitch).toInt()
         val setFrom = (setDots.first().x - reach).toInt()
         val goalTo = (goalDots.last().x + reach).toInt()
-        if (setFrom < 0 || goalTo >= frame.width) problems += "bars at the frame edge"
+        // Only a stone at the very edge may be cut off (then the dots don't add up anyway); free rod
+        // beyond the frame is searched as far as the frame goes.
+        val margin = EDGE_MARGIN * pitch
+        if (setDots.first().x < margin || goalDots.last().x > frame.width - 1 - margin) problems += "bars at the frame edge"
         val rods = rods(frame, line, onRow, pitch, max(0, setFrom), min(frame.width - 1, goalTo))
         val setRods = rods.filter { it.end <= between }
         val goalRods = rods.filter { it.start >= between }
@@ -544,6 +547,9 @@ class DotReader : CounterReader {
 
         /** Gaps that aren't stone to stone: up to two free stretches and the one between the bars, plus one spare. */
         const val LARGE_GAPS = 4
+
+        /** The outer stones' dots must be at least this many pitches inside the frame. */
+        const val EDGE_MARGIN = 1f
 
         /** Free stretches are looked for this many pitches beyond the outer dots. */
         const val FREE_REACH = 3.5f

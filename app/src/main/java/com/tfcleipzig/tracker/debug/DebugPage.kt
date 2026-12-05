@@ -4,11 +4,14 @@ import android.content.Context
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
+import com.tfcleipzig.tracker.calibration.Calibrator
+import com.tfcleipzig.tracker.calibration.Guide
 import com.tfcleipzig.tracker.debug.DebugServer.Request
 import com.tfcleipzig.tracker.debug.DebugServer.Response
 import com.tfcleipzig.tracker.detection.TableEnd
 import com.tfcleipzig.tracker.detection.TableEndReader
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -55,6 +58,17 @@ class DebugPage(
         /** Frames at the size nearest [width]; kept. */
         fun resolution(width: Int)
 
+        /** Noise reduction and sharpening in use, and the levels offered, by name; kept. */
+        val noise: String
+        val noises: List<String>
+        val edge: String
+        val edges: List<String>
+
+        fun processing(
+            noise: String?,
+            edge: String?,
+        )
+
         val sweeping: Boolean
 
         /** Manual sensor exposure, e.g. "8000 us iso 100"; null when auto. */
@@ -86,10 +100,25 @@ class DebugPage(
             size: Float?,
         )
 
+        /** Nearest lens position in diopters (the slider's range). */
+        val lensRange: Float
+
+        /** Lens fixed at [diopters] by hand, kept; null: autofocus until the next focus on the counters. */
+        fun lens(diopters: Float?)
+
         /** Zoom by hand; kept as the phone's zoom. */
         fun zoom(ratio: Float)
 
         fun sweep(on: Boolean)
+
+        /** Guided calibration, running or done; null when none. */
+        val guide: Guide?
+
+        /** start, set (the stones are set), skip, stop. */
+        fun guide(action: String)
+
+        /** A full-size JPEG from the camera's photo path; null if there is none. Blocking. */
+        fun photo(): ByteArray?
     }
 
     fun handle(request: Request): Response {
@@ -98,6 +127,7 @@ class DebugPage(
             "/", "/index.html" -> Response(200, "text/html; charset=utf-8", context.assets.open("debug.html").use { it.readBytes() })
             "/state" -> Response.json(state())
             "/frame.jpg" -> frame()
+            "/photo.jpg" -> host.photo()?.let { Response(200, "image/jpeg", it) } ?: Response.text("no photo", status = 503)
             else -> Response.notFound
         }
     }
@@ -123,8 +153,11 @@ class DebugPage(
             "/hold" -> host.hold(p["on"] == "1")
             "/focus" -> host.focus(p["x"]?.toFloatOrNull(), p["y"]?.toFloatOrNull(), p["size"]?.toFloatOrNull())
             "/zoom" -> p["ratio"]?.toFloatOrNull()?.let(host::zoom)
+            "/lens" -> host.lens(p["d"]?.toFloatOrNull())
+            "/guide" -> p["do"]?.let(host::guide)
             "/side" -> p["v"]?.let(host::side)
             "/resolution" -> p["w"]?.toIntOrNull()?.let(host::resolution)
+            "/processing" -> host.processing(p["noise"], p["edge"])
             else -> return Response.notFound
         }
         return Response.json(state())
@@ -161,9 +194,15 @@ class DebugPage(
             put("side", host.side)
             put("resolution", host.resolution)
             putJsonArray("resolutions") { host.resolutions.forEach { add(JsonPrimitive(it)) } }
+            put("noise", host.noise)
+            putJsonArray("noises") { host.noises.forEach { add(JsonPrimitive(it)) } }
+            put("edge", host.edge)
+            putJsonArray("edges") { host.edges.forEach { add(JsonPrimitive(it)) } }
             put("manual", host.manual)
             put("exposureInfo", host.exposureInfo)
             put("focus", host.focus)
+            put("lensRange", host.lensRange)
+            host.guide?.let { g -> put("guide", guideJson(g)) }
             put("hold", host.hold)
             put("sweep", host.sweeping)
             put("recording", recorder.recording)
@@ -174,6 +213,36 @@ class DebugPage(
         }.toString()
     }
 
+    private fun guideJson(g: Guide) =
+        buildJsonObject {
+            put("phase", g.phase.name.lowercase())
+            put("step", g.step)
+            put("steps", g.positions.size)
+            put("tried", g.tried)
+            put("candidates", g.candidates.size)
+            putJsonObject("target") {
+                put("goals", g.position.goals)
+                put("sets", g.position.sets)
+                put("timeouts", g.position.timeouts)
+            }
+            putJsonArray("scores") {
+                g.scores().take(SCORES_SHOWN).forEach { s ->
+                    add(
+                        buildJsonObject {
+                            put(
+                                "setting",
+                                "%s, %s/%s".format(Calibrator.describe(s.candidate.exposure), s.candidate.noise, s.candidate.edge),
+                            )
+                            put("right", s.right)
+                            put("wrong", s.wrong)
+                            put("total", s.total)
+                            put("confidence", s.confidence)
+                        },
+                    )
+                }
+            }
+        }
+
     private fun frame(): Response {
         val (packed, w, h) = recorder.latest ?: return Response.text("no frame yet", status = 503)
         val out = ByteArrayOutputStream()
@@ -182,6 +251,7 @@ class DebugPage(
     }
 
     private companion object {
-        const val JPEG_QUALITY = 80
+        const val JPEG_QUALITY = 95
+        const val SCORES_SHOWN = 5
     }
 }

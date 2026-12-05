@@ -93,6 +93,11 @@ class CameraPipeline(
         val intervalNs: Long = FAST_FRAME_NS,
         /** Focus region once [focusOn] ran, else continuous autofocus. */
         val focus: MeteringRectangle? = null,
+        /** Fixed lens position in diopters (1 / metres), autofocus off; wins over [focus]. */
+        val lensDiopters: Float? = null,
+        /** Noise reduction and sharpening, by name ([NOISE_MODES], [EDGE_MODES]). */
+        val noise: String = DEFAULT_PROCESSING,
+        val edge: String = DEFAULT_PROCESSING,
     )
 
     @Volatile private var settings = Settings()
@@ -124,6 +129,10 @@ class CameraPipeline(
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var reader: ImageReader? = null
+
+    /** Full-size JPEGs through the camera's photo path, for [takePhoto]. */
+    private var jpegReader: ImageReader? = null
+    private var photoCallback: ((ByteArray?) -> Unit)? = null
     private var streaming = false
     private var nextCapture: Runnable? = null
 
@@ -181,6 +190,38 @@ class CameraPipeline(
         }
     }
 
+    /** Noise reduction levels the camera offers, weakest first ([NOISE_MODES]). */
+    fun noiseModes(): List<String> = offered(NOISE_MODES, CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)
+
+    /** Sharpening levels the camera offers, weakest first ([EDGE_MODES]). */
+    fun edgeModes(): List<String> = offered(EDGE_MODES, CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
+
+    /** Noise reduction and sharpening in use, by name. */
+    val noise get() = settings.noise
+    val edge get() = settings.edge
+
+    /** Sets noise reduction and sharpening by name; unknown or unoffered names are ignored. Main thread. */
+    fun setProcessing(
+        noise: String,
+        edge: String,
+    ) {
+        update {
+            it.copy(
+                noise = noise.takeIf { n -> n in noiseModes() } ?: it.noise,
+                edge = edge.takeIf { e -> e in edgeModes() } ?: it.edge,
+            )
+        }
+        Log.i(TAG, "noise reduction $noise, sharpening $edge")
+    }
+
+    private fun offered(
+        modes: Map<String, Int>,
+        key: CameraCharacteristics.Key<IntArray>,
+    ): List<String> {
+        val available = characteristics?.get(key) ?: return emptyList()
+        return modes.filterValues { it in available }.keys.toList()
+    }
+
     /** The zoom range. */
     fun zoomRange(): ClosedFloatingPointRange<Float>? =
         characteristics?.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.let { it.lower..it.upper }
@@ -228,14 +269,15 @@ class CameraPipeline(
     /**
      * Focuses once on the region around ([x], [y]) of the camera frame (0..1, as the frames come,
      * before turning), [size] wide, and keeps the lens there. Continuous autofocus judges the
-     * whole frame; the counters are what matter, and manual lens positions are ignored by this
-     * camera. [onResult] gets whether the camera reports it in focus, on the main thread.
+     * whole frame; the counters are what matter. Once autofocus locks, the lens is fixed where it
+     * ended up ([setLensDiopters]). [onResult] gets whether the camera reports it in focus and the
+     * lens position it fixed, on the main thread.
      */
     fun focusOn(
         x: Float,
         y: Float,
         size: Float,
-        onResult: (Boolean) -> Unit = {},
+        onResult: (Boolean, Float?) -> Unit = { _, _ -> },
     ): Boolean {
         if (device == null) return false
         val w = activeArray.width()
@@ -254,15 +296,34 @@ class CameraPipeline(
                 MeteringRectangle.METERING_WEIGHT_MAX,
             )
         cameraHandler.post {
-            settings = settings.copy(focus = region)
+            settings = settings.copy(focus = region, lensDiopters = null)
             pendingFocus = { ok ->
-                Log.i(TAG, "focus on (%.2f, %.2f) size %.2f: %s".format(x, y, size, if (ok) "in focus" else "not in focus"))
-                ContextCompat.getMainExecutor(context).execute { onResult(ok) }
+                val fixed = lensNow.takeIf { ok }
+                if (fixed != null) settings = settings.copy(lensDiopters = fixed)
+                Log.i(TAG, "focus on (%.2f, %.2f) size %.2f: %s, lens %s".format(x, y, size, if (ok) "in focus" else "not in focus", fixed))
+                ContextCompat.getMainExecutor(context).execute { onResult(ok, fixed) }
             }
             requestFrames()
         }
         return true
     }
+
+    /** Lens fixed at [diopters] (clamped to the lens' range), autofocus off; null: autofocus again. Main thread. */
+    fun setLensDiopters(diopters: Float?) {
+        val d = diopters?.coerceIn(0f, minFocusDiopters)
+        update { it.copy(lensDiopters = d) }
+        Log.i(TAG, "lens ${d?.let { "fixed at $it dpt" } ?: "autofocus"}")
+    }
+
+    /** Nearest the lens focuses, in diopters; 0 if it can't focus at all. */
+    val minFocusDiopters: Float = characteristics?.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+
+    /** Lens position the camera last reported, in diopters. */
+    @Volatile var lensNow: Float? = null
+        private set
+
+    /** The fixed lens position asked for, or null with autofocus. */
+    val lensFixed get() = settings.lensDiopters
 
     /** Sets the zoom, clamped to the camera's range. Main thread. */
     fun setZoom(ratio: Float): Zoom {
@@ -372,10 +433,18 @@ class CameraPipeline(
         val size = frameSize()
         val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3).also { this.reader = it }
         reader.setOnImageAvailableListener({ onImage(it) }, cameraHandler)
+        val jpegSize =
+            characteristics
+                ?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                ?.getOutputSizes(ImageFormat.JPEG)
+                ?.maxByOrNull { it.width.toLong() * it.height }
+        val jpeg = jpegSize?.let { ImageReader.newInstance(it.width, it.height, ImageFormat.JPEG, 1) }
+        jpegReader = jpeg
+        jpeg?.setOnImageAvailableListener({ onJpeg(it) }, cameraHandler)
         val config =
             SessionConfiguration(
                 SessionConfiguration.SESSION_REGULAR,
-                listOf(OutputConfiguration(reader.surface)),
+                listOfNotNull(OutputConfiguration(reader.surface), jpeg?.let { OutputConfiguration(it.surface) }),
                 { cameraHandler.post(it) },
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(s: CameraCaptureSession) {
@@ -409,6 +478,10 @@ class CameraPipeline(
         device = null
         reader?.close()
         reader = null
+        jpegReader?.close()
+        jpegReader = null
+        photoCallback?.invoke(null)
+        photoCallback = null
         openSize = null
     }
 
@@ -418,11 +491,19 @@ class CameraPipeline(
      */
     private fun requestFrames() {
         val s = session ?: return
-        val stream = settings.intervalNs <= FAST_FRAME_NS || SystemClock.elapsedRealtime() < awbSettledAtMs
+        // Autofocus sweeps the lens over many frames: stream while it runs, even between stills.
+        val focusing = pendingFocus != null || focusWatch != null
+        val stream = focusing || settings.intervalNs <= FAST_FRAME_NS || SystemClock.elapsedRealtime() < awbSettledAtMs
         nextCapture?.let { cameraHandler.removeCallbacks(it) }
         nextCapture = null
         try {
             if (stream) {
+                // The focus trigger goes out once, not with every frame of the stream.
+                if (pendingFocus != null) {
+                    s.capture(request(), results, cameraHandler)
+                    cameraHandler.removeCallbacks(focusTimeout)
+                    cameraHandler.postDelayed(focusTimeout, FOCUS_TIMEOUT_MS)
+                }
                 s.setRepeatingRequest(request(), results, cameraHandler)
                 streaming = true
                 // Re-check once white balance has had its time, to stop streaming if reading.
@@ -434,10 +515,8 @@ class CameraPipeline(
                     streaming = false
                 }
                 lastSingleMs = SystemClock.elapsedRealtime()
-                // A short burst: every switch between capturing and idle costs the system more than
-                // the frames do (the camera-in-use indicator, the display's refresh policy).
-                val burst = List(BURST) { request(single = it == BURST - 1) }
-                s.captureBurst(burst, results, cameraHandler)
+                // One still, made with the camera's best processing, per interval.
+                s.capture(request(single = true), results, cameraHandler)
             }
         } catch (e: Exception) {
             Log.w(TAG, "request failed", e)
@@ -454,15 +533,55 @@ class CameraPipeline(
         cameraHandler.postDelayed(r, delayMs)
     }
 
-    private fun request(single: Boolean = false): CaptureRequest {
+    /**
+     * One full-size JPEG from the camera's photo path, at the current zoom, exposure, focus and
+     * processing; [onPhoto] gets the bytes, or null if the camera is closed or busy, on the camera
+     * thread. For comparing with the frames the reader gets.
+     */
+    fun takePhoto(onPhoto: (ByteArray?) -> Unit) {
+        cameraHandler.post {
+            val s = session
+            val jpeg = jpegReader
+            if (s == null || jpeg == null || photoCallback != null) {
+                onPhoto(null)
+                return@post
+            }
+            photoCallback = onPhoto
+            try {
+                s.capture(request(target = jpeg), null, cameraHandler)
+            } catch (e: Exception) {
+                Log.w(TAG, "photo failed", e)
+                photoCallback = null
+                onPhoto(null)
+            }
+        }
+    }
+
+    private fun onJpeg(reader: ImageReader) {
+        val image = reader.acquireLatestImage() ?: return
+        val bytes =
+            image.use {
+                val buffer = it.planes[0].buffer
+                ByteArray(buffer.remaining()).also { b -> buffer.get(b) }
+            }
+        val callback = photoCallback
+        photoCallback = null
+        callback?.invoke(bytes)
+    }
+
+    private fun request(
+        single: Boolean = false,
+        target: ImageReader? = null,
+    ): CaptureRequest {
         val d = device ?: error("no camera")
-        val r = reader ?: error("no reader")
+        val r = target ?: reader ?: error("no reader")
         val s = settings
         val settling = SystemClock.elapsedRealtime() < awbSettledAtMs
         return d
-            .createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+            .createCaptureRequest(if (single || target != null) CameraDevice.TEMPLATE_STILL_CAPTURE else CameraDevice.TEMPLATE_PREVIEW)
             .apply {
                 addTarget(r.surface)
+                if (target != null) set(CaptureRequest.JPEG_QUALITY, PHOTO_QUALITY)
                 if (single) setTag(SINGLE)
                 set(CaptureRequest.CONTROL_ZOOM_RATIO, s.zoom)
                 val manual = s.manual
@@ -476,8 +595,15 @@ class CameraPipeline(
                     set(CaptureRequest.CONTROL_AE_LOCK, s.aeLocked)
                 }
                 set(CaptureRequest.CONTROL_AWB_LOCK, s.awbLocked && !settling)
+                // Set for the stream too, so calibration scores frames that look like the stills.
+                NOISE_MODES[s.noise]?.let { set(CaptureRequest.NOISE_REDUCTION_MODE, it) }
+                EDGE_MODES[s.edge]?.let { set(CaptureRequest.EDGE_MODE, it) }
                 val focus = s.focus
-                if (focus == null) {
+                val lens = s.lensDiopters
+                if (lens != null) {
+                    set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                    set(CaptureRequest.LENS_FOCUS_DISTANCE, lens)
+                } else if (focus == null) {
                     set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
                 } else {
                     set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
@@ -491,6 +617,17 @@ class CameraPipeline(
             }.build()
     }
 
+    /** Autofocus finished (or gave up): report it and go back to stills if reading. Camera thread. */
+    private fun focusDone(ok: Boolean) {
+        val watch = focusWatch ?: return
+        focusWatch = null
+        cameraHandler.removeCallbacks(focusTimeout)
+        watch(ok)
+        requestFrames()
+    }
+
+    private val focusTimeout = Runnable { focusDone(false) }
+
     private val results =
         object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(
@@ -498,13 +635,12 @@ class CameraPipeline(
                 request: CaptureRequest,
                 result: TotalCaptureResult,
             ) {
-                focusWatch?.let { watch ->
+                result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.let { lensNow = it }
+                focusWatch?.let {
                     when (result.get(CaptureResult.CONTROL_AF_STATE)) {
-                        CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED -> watch(true)
-                        CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED -> watch(false)
-                        else -> return@let
+                        CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED -> focusDone(true)
+                        CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED -> focusDone(false)
                     }
-                    focusWatch = null
                 }
                 // Only single captures pace the next one; results of a stream just stopped don't.
                 if (streaming || request.tag !== SINGLE) return
@@ -546,20 +682,45 @@ class CameraPipeline(
         /** The zoom the reference photos in `testdata/` were taken at. */
         const val DEFAULT_ZOOM = 1.94f
 
-        /** Time between captures: a stream while calibrating (many settings to score), a burst every 2 s while reading. */
+        /** Time between captures: a stream while calibrating (many settings to score), one still a second while reading. */
         const val FAST_FRAME_NS = 33_333_333L
-        const val SLOW_FRAME_NS = 2_000_000_000L
+        const val SLOW_FRAME_NS = 1_000_000_000L
 
-        /** Frames per single capture while reading, taken back to back. */
-        const val BURST = 3
+        /** Stills while the guide measures: the reading path, a little faster. */
+        const val GUIDE_FRAME_NS = 500_000_000L
 
         /** After opening, stream this long so auto white balance settles before it is locked. */
         const val AWB_SETTLE_MS = 1500L
+
+        /** JPEG quality of [takePhoto]. */
+        private const val PHOTO_QUALITY: Byte = 95
+
+        /** Longest the stream runs for a focus that never reports locked. */
+        private const val FOCUS_TIMEOUT_MS = 3000L
 
         /** Wait before opening the camera again after it was refused or lost. */
         private const val RETRY_MS = 5000L
 
         private const val TAG = "CameraPipeline"
+
+        /** Noise reduction levels by name, weakest first. */
+        val NOISE_MODES =
+            linkedMapOf(
+                "off" to CaptureRequest.NOISE_REDUCTION_MODE_OFF,
+                "minimal" to CaptureRequest.NOISE_REDUCTION_MODE_MINIMAL,
+                "fast" to CaptureRequest.NOISE_REDUCTION_MODE_FAST,
+                "high" to CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY,
+            )
+
+        /** Sharpening levels by name, weakest first. */
+        val EDGE_MODES =
+            linkedMapOf(
+                "off" to CaptureRequest.EDGE_MODE_OFF,
+                "fast" to CaptureRequest.EDGE_MODE_FAST,
+                "high" to CaptureRequest.EDGE_MODE_HIGH_QUALITY,
+            )
+
+        const val DEFAULT_PROCESSING = "high"
 
         /** Tags single captures, so only their results schedule the next one. */
         private val SINGLE = Any()

@@ -77,6 +77,20 @@ class TrackerSettings(
         get() = prefs.getInt(KEY_FRAME_WIDTH, CameraPipeline.ANALYSIS_SIZE.width)
         set(value) = prefs.edit { putInt(KEY_FRAME_WIDTH, value) }
 
+    /** Fixed lens position in diopters; null until focused once (autofocus). */
+    var lensDiopters: Float?
+        get() = prefs.getFloat(KEY_LENS, -1f).takeIf { it >= 0f }
+        set(value) = prefs.edit { putFloat(KEY_LENS, value ?: -1f) }
+
+    /** Noise reduction and sharpening, by name (see CameraPipeline.NOISE_MODES, EDGE_MODES). */
+    var noise: String
+        get() = prefs.getString(KEY_NOISE, null) ?: CameraPipeline.DEFAULT_PROCESSING
+        set(value) = prefs.edit { putString(KEY_NOISE, value) }
+
+    var edge: String
+        get() = prefs.getString(KEY_EDGE, null) ?: CameraPipeline.DEFAULT_PROCESSING
+        set(value) = prefs.edit { putString(KEY_EDGE, value) }
+
     /**
      * Takes `side` (home/away) and `zoom` (float) extras from [intent], removing them.
      * Returns what was applied, for logs; unknown values are ignored.
@@ -115,5 +129,8 @@ class TrackerSettings(
         const val KEY_ROTATION = "rotation"
         const val KEY_HOLD = "hold"
         const val KEY_FRAME_WIDTH = "frame_width"
+        const val KEY_NOISE = "noise"
+        const val KEY_LENS = "lens_diopters"
+        const val KEY_EDGE = "edge"
     }
 }

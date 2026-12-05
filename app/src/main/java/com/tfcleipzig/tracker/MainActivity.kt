@@ -31,6 +31,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.tfcleipzig.tracker.calibration.Calibrator
 import com.tfcleipzig.tracker.calibration.ExposureTracker
+import com.tfcleipzig.tracker.calibration.Guide
 import com.tfcleipzig.tracker.calibration.LostWatch
 import com.tfcleipzig.tracker.camera.CameraPipeline
 import com.tfcleipzig.tracker.camera.FrameAnalyzer
@@ -40,6 +41,7 @@ import com.tfcleipzig.tracker.debug.DebugPage
 import com.tfcleipzig.tracker.debug.DebugServer
 import com.tfcleipzig.tracker.debug.PhotoCheck
 import com.tfcleipzig.tracker.debug.Recorder
+import com.tfcleipzig.tracker.debug.Recording
 import com.tfcleipzig.tracker.detection.EndVote
 import com.tfcleipzig.tracker.detection.GoalDetector
 import com.tfcleipzig.tracker.detection.NoopBallDetector
@@ -103,6 +105,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recorder: Recorder
     private var debugServer: DebugServer? = null
 
+    /** Guided calibration from the debug page, fed from the analysis thread; null when none runs. */
+    @Volatile private var guide: Guide? = null
+
+    /** The guide started the recording, so it stops it too. */
+    private var guideRecords = false
+
     /** Running calibration, fed from the analysis thread; null when none runs. */
     @Volatile private var calibrator: Calibrator? = null
 
@@ -113,7 +121,7 @@ class MainActivity : AppCompatActivity() {
     private var calibrateWhenBound = false
 
     /** Which end of the table the camera sees, settled over the frames since start. */
-    private val endVote = EndVote()
+    private val endVote = EndVote(window = END_WINDOW, agree = END_AGREE)
 
     /** Counters gone for a few frames in a row outside calibration: calibrate again. */
     private val lost = LostWatch(LOST_FRAMES)
@@ -454,7 +462,6 @@ class MainActivity : AppCompatActivity() {
                     tracker = ExposureTracker(command.stoneLuma, command.exposure)
                     // Back to reading speed.
                     camera.setManualExposure(command.exposure.exposureNs, command.exposure.iso, CameraPipeline.SLOW_FRAME_NS)
-                    needsFocus = true
                     settings.calibrated = true
                     calibrator = null
                     calibration = c.status
@@ -509,10 +516,22 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         settings.frameWidth = width
                         camera.setFrameWidth(width)
-                        // The camera reopens and loses its focus; focus again at the next reading.
-                        needsFocus = true
                         Log.i(TAG, "frame width $width")
                     }
+
+                override val noise get() = camera.noise
+                override val noises get() = camera.noiseModes()
+                override val edge get() = camera.edge
+                override val edges get() = camera.edgeModes()
+
+                override fun processing(
+                    noise: String?,
+                    edge: String?,
+                ) = runOnUiThread {
+                    noise?.let { settings.noise = it }
+                    edge?.let { settings.edge = it }
+                    camera.setProcessing(settings.noise, settings.edge)
+                }
 
                 override val manual get() = this@MainActivity.manual?.toString()
                 override val exposureInfo get() = exposureInfo()
@@ -522,7 +541,19 @@ class MainActivity : AppCompatActivity() {
                     iso: Int,
                 ) = runOnUiThread { setManual(exposureNs, iso) }
 
-                override val focus get() = focusStatus
+                override val focus get() =
+                    focusStatus + (camera.lensFixed?.let { "; lens fixed at %.2f dpt".format(it) } ?: "; autofocus") +
+                        (camera.lensNow?.let { " (now %.2f)".format(it) } ?: "")
+
+                override val lensRange get() = camera.minFocusDiopters
+
+                override fun lens(diopters: Float?) =
+                    runOnUiThread {
+                        settings.lensDiopters = diopters
+                        camera.setLensDiopters(diopters)
+                        focusStatus = diopters?.let { "set by hand" } ?: "autofocus"
+                    }
+
                 override val hold get() = settings.hold
 
                 override fun hold(on: Boolean) = runOnUiThread { setHold(on) }
@@ -538,9 +569,10 @@ class MainActivity : AppCompatActivity() {
                     }
                     focusStatus = "focusing on (%.2f, %.2f)".format(x, y)
                     runOnUiThread {
-                        camera.focusOn(x, y, size ?: 0.15f) { ok ->
+                        camera.focusOn(x, y, size ?: 0.15f) { ok, fixed ->
                             focusStatus =
                                 "on (%.2f, %.2f) %s".format(x, y, if (ok) "ok" else "not confirmed")
+                            fixLens(ok, fixed)
                         }
                     }
                 }
@@ -552,12 +584,113 @@ class MainActivity : AppCompatActivity() {
                 override fun calibrate() = runOnUiThread { startCalibration() }
 
                 override fun sweep(on: Boolean) = runOnUiThread { if (on) startSweep() else stopSweep(restore = true) }
+
+                override val guide get() = this@MainActivity.guide
+
+                override fun guide(action: String) =
+                    runOnUiThread {
+                        when (action) {
+                            "start" -> startGuide()
+                            "set" -> guideStonesSet()
+                            "skip" -> guide?.let { g -> applyGuide(g, g.skip()) }
+                            "stop" -> stopGuide()
+                        }
+                    }
+
+                override fun photo(): ByteArray? {
+                    val done = java.util.concurrent.CountDownLatch(1)
+                    var bytes: ByteArray? = null
+                    camera.takePhoto {
+                        bytes = it
+                        done.countDown()
+                    }
+                    done.await(PHOTO_TIMEOUT_S, java.util.concurrent.TimeUnit.SECONDS)
+                    return bytes
+                }
             }
         val page = DebugPage(this, recorder, host)
         debugServer =
             DebugServer(handle = page::handle).also { server ->
                 runCatching { server.start() }.onFailure { Log.w(TAG, "no debug page", it) }
             }
+    }
+
+    /** Starts guided calibration at the current settings; main thread. */
+    private fun startGuide() {
+        calibrator = null
+        stopSweep(restore = false)
+        tracker = null
+        val start = manual?.let { ExposureTracker.Exposure(it.exposureNs, it.iso) } ?: settings.exposure
+        val g = Guide(candidates = Guide.candidates(start, camera.noiseModes(), camera.edgeModes()), start = start)
+        guide = g
+        guideRecords = !recorder.recording
+        if (guideRecords) recorder.start()
+        Log.i(TAG, "guide started, ${g.candidates.size} settings at ${g.positions.size} positions")
+        applyGuide(g, g.begin())
+    }
+
+    private fun stopGuide() {
+        guide = null
+        if (guideRecords) recorder.stop()
+        guideRecords = false
+        recorder.truth = null
+        restoreReading()
+    }
+
+    /** Back to reading at the saved settings, one still a second; main thread. */
+    private fun restoreReading() {
+        camera.setProcessing(settings.noise, settings.edge)
+        manual = null
+        useSavedExposure()
+    }
+
+    /** Does what the guide asks; main thread. */
+    private fun applyGuide(
+        g: Guide,
+        command: Guide.Command,
+    ) {
+        if (guide !== g) return
+        when (command) {
+            is Guide.Command.SetStones -> {
+                // Hands on the stones until they are set.
+                recorder.truth = null
+                recorder.handInView = true
+                restoreReading()
+                Log.i(TAG, "guide: set ${command.position}")
+            }
+            is Guide.Command.Try -> {
+                val c = command.candidate
+                camera.setProcessing(c.noise, c.edge)
+                // Stills, as when reading: the guide measures what the tracker will use.
+                camera.setManualExposure(c.exposure.exposureNs, c.exposure.iso, CameraPipeline.GUIDE_FRAME_NS)
+            }
+            is Guide.Command.Done -> {
+                val best = command.best
+                val c = best.candidate
+                Log.i(TAG, "guide done: $best")
+                settings.exposure = c.exposure
+                settings.noise = c.noise
+                settings.edge = c.edge
+                best.stoneLuma?.let { settings.stoneLuma = it }
+                settings.calibrated = true
+                calibration =
+                    "guided: %s, %s/%s, %d of %d right".format(Calibrator.describe(c.exposure), c.noise, c.edge, best.right, best.total)
+                // Keep the guide around (done) so the page can show the results.
+                if (guideRecords) recorder.stop()
+                guideRecords = false
+                recorder.truth = null
+                restoreReading()
+            }
+        }
+    }
+
+    /** The stones show the guide's position; main thread. */
+    private fun guideStonesSet() {
+        val g = guide ?: return
+        val p = g.position
+        recorder.truth = Recording.Truth(p.goals, p.sets, p.timeouts)
+        recorder.handInView = false
+        g.stonesSet()?.let { applyGuide(g, it) }
     }
 
     /** [t] wants [e] for the light now; main thread. */
@@ -618,7 +751,6 @@ class MainActivity : AppCompatActivity() {
         val current = zoom?.ratio ?: settings.zoom
         val next = Math.round((current + step) * 100) / 100f
         camera.setZoom(next)?.let { settings.zoom = it.ratio }
-        needsFocus = true
     }
 
     /** Zoom set by hand from the debug page; overrides calibration or sweep, kept. Main thread. */
@@ -626,7 +758,6 @@ class MainActivity : AppCompatActivity() {
         calibrator = null
         stopSweep(restore = false)
         camera.setZoom(ratio)?.let { settings.zoom = it.ratio }
-        needsFocus = true
     }
 
     /** The team this end counts for; the score goes out again for it. Main thread. */
@@ -686,7 +817,7 @@ class MainActivity : AppCompatActivity() {
                 goals,
                 rotations = { calibrator?.rotations ?: listOf(settings.rotation) },
                 // Calibration and sweeps score many frames per setting; reading needs a few a second.
-                minIntervalMs = { if (calibrator != null || sweep != null) 0L else READ_INTERVAL_MS },
+                minIntervalMs = { if (calibrator != null || sweep != null || guide != null) 0L else READ_INTERVAL_MS },
                 onFrame = { frame, reading, readMs ->
                     val z = zoom
                     val e = exposure
@@ -698,7 +829,11 @@ class MainActivity : AppCompatActivity() {
                 end = settled
                 if (needsFocus && calibrator == null) focusOnCounters(s)
                 val c = calibrator
-                if (c != null) {
+                val g = guide
+                if (g != null) {
+                    // While the stones are moved, readings just show on the page.
+                    g.feed(s.counters)?.let { command -> runOnUiThread { applyGuide(g, command) } }
+                } else if (c != null) {
                     val commands = c.feed(s.readings, s.rawWidth, s.rawHeight)
                     if (commands.isNotEmpty()) runOnUiThread { applyCalibration(c, commands) }
                 } else if (sweep == null) {
@@ -719,6 +854,10 @@ class MainActivity : AppCompatActivity() {
         // No preview: nobody looks at the phone during operations, and the stream and its drawing
         // cost a camera stream and the GPU. The debug page shows the picture.
         camera.setFrameWidth(settings.frameWidth)
+        camera.setProcessing(settings.noise, settings.edge)
+        // The lens stays where it was fixed; only a phone that was never focused focuses by itself.
+        camera.setLensDiopters(settings.lensDiopters)
+        needsFocus = settings.lensDiopters == null
         camera.start(analyzer, settings.zoom) { onCameraBound() }
     }
 
@@ -738,11 +877,22 @@ class MainActivity : AppCompatActivity() {
         focusStatus = "focusing"
         runOnUiThread {
             val started =
-                camera.focusOn(x, y, size) { ok ->
+                camera.focusOn(x, y, size) { ok, fixed ->
                     focusStatus = if (ok) "on counters" else "on counters, not confirmed"
+                    fixLens(ok, fixed)
                 }
             if (!started) needsFocus = true
         }
+    }
+
+    /** Keeps the lens position autofocus found; main thread. */
+    private fun fixLens(
+        ok: Boolean,
+        diopters: Float?,
+    ) {
+        if (!ok || diopters == null) return
+        settings.lensDiopters = diopters
+        Log.i(TAG, "lens fixed at $diopters dpt")
     }
 
     /** Puts a steady reading on the server's scoreboard for this end's team; any thread. */
@@ -922,6 +1072,7 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_CALIBRATE = "calibrate"
         const val EXTRA_HOLD = "hold"
         const val LOST_FRAMES = 3
+        const val PHOTO_TIMEOUT_S = 10L
         const val SYNC_RETRY_MS = 2000L
 
         /** How often the phone reports to the server. */
@@ -930,10 +1081,14 @@ class MainActivity : AppCompatActivity() {
         /** Focus region: both bars' span times this. */
         const val FOCUS_MARGIN = 1.3f
 
-        /** Readings in a row that must agree before a score is sent: two bursts (2 read per burst, one every 2 s), so 2–4 s. */
-        const val SYNC_STEADY_READINGS = 4
+        /** Readings in a row that must agree before a score is sent: two captures, one a second, so 1–2 s. */
+        const val SYNC_STEADY_READINGS = 2
 
-        /** Frames closer than this are dropped outside calibration; the camera's bursts come faster. */
+        /** The table end is taken once this many of the last [END_WINDOW] readings agree (≈6 s between captures). */
+        const val END_WINDOW = 6
+        const val END_AGREE = 5
+
+        /** Frames closer than this are dropped outside calibration. */
         const val READ_INTERVAL_MS = 0L
 
         /** How long a touch lights the dark screen. */

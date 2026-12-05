@@ -88,7 +88,7 @@ class CalibratorTest {
         result as Command.Done
         // Bars show up at 1.5x; the margin of 1.5 pitches then allows 3.25x.
         assertEquals(3.25f, result.zoom, 0.01f)
-        assertEquals(Exposure(20_000_000, 400), result.exposure)
+        assertEquals(ExposureTracker.split(Exposure(20_000_000, 400).value), result.exposure)
         assertEquals(3.25f, camera.zoom, 0.01f)
         assertEquals(result.exposure, camera.exposure)
         assertEquals("target brightness", STONE_LUMA, result.stoneLuma, 1f)
@@ -146,7 +146,7 @@ class CalibratorTest {
     fun copesWithFramesThatDontRead() {
         val camera = FakeCamera(zoom = 1f, dropEvery = 4)
         val result = run(camera, Calibrator(1f..4f, startZoom = 1f)) as Command.Done
-        assertEquals(Exposure(20_000_000, 400), result.exposure)
+        assertEquals(ExposureTracker.split(Exposure(20_000_000, 400).value), result.exposure)
     }
 
     @Test

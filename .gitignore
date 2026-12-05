@@ -21,3 +21,6 @@ hardware/**/test-prints/
 *.FCBak
 # Slicer projects carry the printer account ID; the STLs are what to share
 *.3mf
+
+# Python bytecode from the FreeCAD scripts
+__pycache__/

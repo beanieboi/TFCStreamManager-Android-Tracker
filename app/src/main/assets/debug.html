@@ -3,82 +3,93 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tracker debug</title>
+<title>Tracker</title>
 <style>
-  :root { color-scheme: dark; --bg: #111; --fg: #eee; --dim: #888; --on: #2e9e4f; --warn: #c0392b; --btn: #333; }
+  :root { color-scheme: dark; --bg: #111; --card: #1b1b1b; --fg: #eee; --dim: #888; --on: #2e9e4f; --warn: #c0392b; --btn: #333; }
   body { margin: 0; padding: 12px; background: var(--bg); color: var(--fg); font: 15px system-ui, sans-serif; }
   img { width: 100%; display: block; background: #000; border-radius: 6px; }
-  /* Picture left, controls right on wide screens; stacked on phones. */
-  .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   @media (min-width: 900px) {
-    .layout { grid-template-columns: minmax(0, 1fr) minmax(360px, 480px); align-items: start; }
+    .layout { grid-template-columns: minmax(0, 1fr) minmax(360px, 460px); align-items: start; }
     .picture { position: sticky; top: 12px; }
   }
-  .controls h2:first-child { margin-top: 0; }
-  h2 { font-size: 13px; color: var(--dim); text-transform: uppercase; letter-spacing: .05em; margin: 16px 0 6px; }
-  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  .row .label { width: 80px; color: var(--dim); }
-  button { background: var(--btn); color: var(--fg); border: 0; border-radius: 6px; min-width: 44px; height: 44px;
-           padding: 0 12px; font-size: 16px; }
+  .card { background: var(--card); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+  .reading { font-size: 22px; font-variant-numeric: tabular-nums; }
+  .reading b { font-size: 28px; }
+  .sub { color: var(--dim); font-size: 13px; margin-top: 4px; }
+  .target { font-size: 26px; margin: 6px 0 10px; }
+  .target b { font-size: 34px; color: #6c6; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+  .row .label { width: 72px; color: var(--dim); }
+  button { background: var(--btn); color: var(--fg); border: 0; border-radius: 6px; min-width: 44px; height: 44px; padding: 0 14px; font-size: 16px; }
+  button.primary { background: var(--on); }
   button.on { background: var(--on); }
   button.warn { background: var(--warn); }
-  pre { background: #1b1b1b; padding: 8px; border-radius: 6px; white-space: pre-wrap; font-size: 13px; margin: 0; }
-  input { height: 40px; flex: 1; min-width: 0; font-size: 16px; background: #1b1b1b; color: var(--fg);
-          border: 1px solid #333; border-radius: 6px; padding: 0 8px; }
+  details { background: var(--card); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+  summary { cursor: pointer; color: var(--dim); text-transform: uppercase; font-size: 13px; letter-spacing: .05em; }
+  select, input:not([type=range]) { height: 40px; flex: 1; min-width: 0; font-size: 16px; background: #222; color: var(--fg); border: 1px solid #333; border-radius: 6px; padding: 0 8px; }
+  input[type=range] { flex: 1; min-width: 0; height: 40px; }
+  .value { width: 84px; text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; margin-top: 8px; }
+  td { padding: 3px 4px; border-top: 1px solid #2a2a2a; }
+  td.n { text-align: right; }
+  progress { width: 100%; height: 10px; }
+  pre { white-space: pre-wrap; font-size: 13px; margin: 8px 0 0; color: var(--dim); }
   .ok { color: #6c6; } .bad { color: #e66; }
-  input[type=range] { height: 40px; border: 0; background: none; padding: 0; }
-  .value { width: 90px; text-align: right; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
 <div class="layout">
 <div class="picture"><img id="live" alt="live camera"></div>
-<div class="controls">
+<div>
 
-<h2>Reading</h2>
-<pre id="reading">…</pre>
-
-<h2>Truth: what the stones show</h2>
-<div class="row"><span class="label">goals</span><span id="goals" class="row"></span></div>
-<div class="row" style="margin-top:6px"><span class="label">sets</span><span id="sets" class="row"></span></div>
-<div class="row" style="margin-top:6px"><span class="label">timeouts</span><span id="timeouts" class="row"></span></div>
-<div class="row" style="margin-top:10px">
-  <button id="hand" onclick="post('/hand?on=' + (state.hand ? 0 : 1))">hands on / moving</button>
+<div class="card">
+  <div class="reading" id="reading">…</div>
+  <div class="sub" id="readingSub"></div>
 </div>
 
-<h2>Side</h2>
-<div class="row">
-  <span class="label">counts for</span>
-  <button id="side-home" onclick="post('/side?v=home')">home</button>
-  <button id="side-away" onclick="post('/side?v=away')">away</button>
-</div>
+<div class="card" id="guide"></div>
 
-<h2>Exposure</h2>
-<div class="row"><span class="label">time</span><input id="ns" type="range" min="0" max="1000" value="700"><span id="nsv" class="value"></span></div>
-<div class="row"><span class="label">iso</span><input id="iso" type="range" min="100" max="2400" step="50" value="800"><span id="isov" class="value"></span></div>
-<div class="row"><span class="label">frames</span><select id="res" onchange="post('/resolution?w=' + this.value.split('x')[0])"></select></div>
-<div class="row"><span class="label">zoom</span><input id="zoom" type="range" min="1" max="4" step="0.05" value="1.5"><span id="zoomv" class="value"></span></div>
-<div class="row" style="margin-top:6px">
-  <button id="manual" onclick="setManual()">manual</button>
-  <button id="auto" onclick="post('/manual?ns=0')">auto</button>
-  <button onclick="post('/focus')">focus on counters</button>
-  <span id="hits" class="value" style="width:auto"></span>
-</div>
+<details id="cameraBox">
+  <summary>Camera</summary>
+  <div class="row"><span class="label">exposure</span><input id="ns" type="range" min="0" max="1000"><span id="nsv" class="value"></span></div>
+  <div class="row"><span class="label">ISO</span><input id="iso" type="range" min="100" max="2400" step="50"><span id="isov" class="value"></span></div>
+  <div class="row"><span class="label">zoom</span><input id="zoom" type="range" min="1" max="4" step="0.05"><span id="zoomv" class="value"></span></div>
+  <div class="row"><span class="label">lens</span><input id="lens" type="range" min="0" max="20" step="0.05"><span id="lensv" class="value"></span></div>
+  <div class="row"><span class="label">denoise</span><select id="noise" onchange="post('/processing?noise=' + this.value)"></select></div>
+  <div class="row"><span class="label">sharpen</span><select id="edge" onchange="post('/processing?edge=' + this.value)"></select></div>
+  <div class="row"><span class="label">frames</span><select id="res" onchange="post('/resolution?w=' + this.value.split('x')[0])"></select></div>
+  <div class="row">
+    <button onclick="post('/focus')">focus on counters</button>
+    <button onclick="post('/manual?ns=0')">saved exposure</button>
+    <a href="/photo.jpg" target="_blank"><button>photo</button></a>
+  </div>
+  <pre id="camera"></pre>
+</details>
 
-<h2>Session</h2>
-<div class="row">
-  <button id="rec" onclick="post('/record?on=' + (state.recording ? 0 : 1))">record</button>
-  <button id="sweep" onclick="post('/sweep?on=' + (state.sweep ? 0 : 1))">sweep camera</button>
-  <button onclick="post('/calibrate')">calibrate</button>
-  <button id="hold" onclick="post('/hold?on=' + (state.hold ? 0 : 1))">hold</button>
-</div>
-<div class="row" style="margin-top:6px">
-  <input id="mark" placeholder="note, e.g. lights dimmed">
-  <button onclick="const m = document.getElementById('mark'); post('/mark?text=' + encodeURIComponent(m.value)); m.value = ''">note</button>
-</div>
+<details>
+  <summary>Recording &amp; truth</summary>
+  <div class="row"><button id="rec" onclick="post('/record?on=' + (state.recording ? 0 : 1))">record</button><span id="recv" class="sub"></span></div>
+  <div class="row"><span class="label">goals</span><span id="goals" class="row" style="margin:0"></span></div>
+  <div class="row"><span class="label">sets</span><span id="sets" class="row" style="margin:0"></span></div>
+  <div class="row"><span class="label">timeouts</span><span id="timeouts" class="row" style="margin:0"></span></div>
+  <div class="row"><button id="hand" onclick="post('/hand?on=' + (state.hand ? 0 : 1))">hands on / moving</button></div>
+  <div class="row">
+    <input id="mark" placeholder="note">
+    <button onclick="const m = document.getElementById('mark'); post('/mark?text=' + encodeURIComponent(m.value)); m.value = ''">note</button>
+  </div>
+</details>
 
-<h2>Phone</h2>
-<pre id="phone">…</pre>
+<details>
+  <summary>Phone</summary>
+  <div class="row">
+    <span class="label">side</span>
+    <button id="side-home" onclick="post('/side?v=home')">home</button>
+    <button id="side-away" onclick="post('/side?v=away')">away</button>
+  </div>
+  <div class="row"><button id="hold" onclick="post('/hold?on=' + (state.hold ? 0 : 1))">hold</button></div>
+  <pre id="phone"></pre>
+</details>
 
 </div>
 </div>
@@ -86,50 +97,51 @@
 <script>
 let state = {};
 const counters = { goals: 7, sets: 3, timeouts: 2 };
+const $ = id => document.getElementById(id);
 
 function post(url) { return fetch(url, { method: 'POST' }).then(refresh); }
 
-// Exposure time slider: logarithmic, 0.1 ms .. 33 ms (one frame at 30 fps).
-const NS_MIN = 1e5, NS_MAX = 33e6;
+function fillSelect(id, options, value) {
+  const el = $(id);
+  const opts = (options || []).join(',');
+  if (el.dataset.opts !== opts) {
+    el.dataset.opts = opts;
+    el.innerHTML = (options || []).map(o => '<option>' + o + '</option>').join('');
+  }
+  if (value && document.activeElement !== el) el.value = value;
+}
+
+// Sliders send after a short pause and aren't moved by refreshes for a while after a touch.
+const touched = {};
+function slider(id, show, send) {
+  const el = $(id);
+  let timer = null;
+  el.oninput = () => {
+    touched[id] = Date.now();
+    $(id + 'v').textContent = show(+el.value);
+    clearTimeout(timer);
+    timer = setTimeout(() => send(+el.value), 150);
+  };
+}
+function follow(id, value, show) {
+  if (value == null || Date.now() - (touched[id] || 0) < 3000) return;
+  $(id).value = value;
+  $(id + 'v').textContent = show(+value);
+}
+
+// Exposure time: logarithmic, 0.1 ms .. 66 ms.
+const NS_MIN = 1e5, NS_MAX = 66e6;
 const nsAt = v => Math.round(NS_MIN * Math.pow(NS_MAX / NS_MIN, v / 1000));
 const sliderAt = ns => Math.round(1000 * Math.log(ns / NS_MIN) / Math.log(NS_MAX / NS_MIN));
-function showManual() {
-  document.getElementById('nsv').textContent = (nsAt(+document.getElementById('ns').value) / 1e6).toFixed(2) + ' ms';
-  document.getElementById('isov').textContent = 'ISO ' + document.getElementById('iso').value;
-  document.getElementById('zoomv').textContent = (+document.getElementById('zoom').value).toFixed(2) + '×';
-}
-let manualTimer = null;
-function setManual() {
-  clearTimeout(manualTimer);
-  manualTimer = setTimeout(() => post('/manual?ns=' + nsAt(+document.getElementById('ns').value) +
-    '&iso=' + document.getElementById('iso').value), 150);
-}
-let zoomTimer = null, zoomDragging = 0;
-function setZoom() {
-  clearTimeout(zoomTimer);
-  zoomDragging = Date.now();
-  zoomTimer = setTimeout(() => post('/zoom?ratio=' + document.getElementById('zoom').value), 150);
-}
-let synced = false;
-document.getElementById('zoom').oninput = () => { showManual(); setZoom(); };
-for (const id of ['ns', 'iso']) document.getElementById(id).oninput = () => { showManual(); setManual(); };
+const showNs = v => (nsAt(v) / 1e6).toFixed(1) + ' ms';
+const sendExposure = () => post('/manual?ns=' + nsAt(+$('ns').value) + '&iso=' + $('iso').value);
+slider('ns', showNs, sendExposure);
+slider('iso', v => String(v), sendExposure);
+slider('zoom', v => v.toFixed(2) + '×', v => post('/zoom?ratio=' + v));
+slider('lens', v => v.toFixed(2) + ' dpt', v => post('/lens?d=' + v));
 
-// Hit rate: the last 20 readings against the truth set above.
-const recent = [];
-function hits(s) {
-  const t = s.truth || {}, r = s.reading;
-  if (t.goals == null || t.sets == null || t.timeouts == null) return 'set the truth to see the hit rate';
-  const v = r.goals == null || r.sets == null || r.timeouts == null ? 'miss'
-    : r.goals === t.goals && r.sets === t.sets && r.timeouts === t.timeouts ? 'ok' : 'WRONG';
-  recent.push(v); if (recent.length > 20) recent.shift();
-  const n = k => recent.filter(x => x === k).length;
-  return 'last ' + recent.length + ': ' + n('ok') + ' ok, ' + n('miss') + ' miss, ' + n('WRONG') + ' wrong';
-}
-
-// Built once and only recoloured on refresh: rebuilding them every 500 ms swallowed taps that
-// landed between finger down and click.
-function buttons(name, max) {
-  const el = document.getElementById(name);
+function truthButtons(name, max) {
+  const el = $(name);
   const values = [...Array(max + 1).keys(), null];
   if (el.children.length !== values.length) {
     el.innerHTML = '';
@@ -145,60 +157,86 @@ function buttons(name, max) {
   for (const b of el.children) b.className = b.dataset.value === want ? 'on' : '';
 }
 
-function cell(name) {
-  const got = state.reading[name], want = (state.truth || {})[name];
-  const mark = want == null || got == null ? '' : got === want ? ' ok' : ' WRONG';
-  return name.padEnd(9) + String(got ?? '?').padEnd(3) + (want == null ? '' : '(truth ' + want + ')') + mark;
+function renderGuide(g) {
+  const el = $('guide');
+  if (!g) {
+    el.innerHTML = '<div class="sub">Guided calibration: you set the stones as asked, the phone tries ' +
+      'exposures and processing and keeps what reads right most often.</div>' +
+      '<div class="row"><button class="primary" onclick="post(\'/guide?do=start\')">start guided calibration</button></div>';
+    return;
+  }
+  const t = g.target;
+  const target = 'goals <b>' + t.goals + '</b> · sets <b>' + t.sets + '</b> · timeouts <b>' + t.timeouts + '</b>';
+  const scores = g.scores.length && g.scores[0].total
+    ? '<table>' + g.scores.map((s, i) => '<tr><td>' + (i === 0 ? '★ ' : '') + s.setting + '</td>' +
+        '<td class="n ok">' + s.right + '</td><td class="n bad">' + s.wrong + '</td><td class="n">' + s.total + '</td>' +
+        '<td class="n">' + s.confidence.toFixed(2) + '</td></tr>').join('') +
+      '</table><div class="sub">right · wrong · frames · confidence</div>'
+    : '';
+  if (g.phase === 'set_stones') {
+    el.innerHTML = '<div class="sub">Step ' + (g.step + 1) + ' of ' + g.steps + ': set the stones to</div>' +
+      '<div class="target">' + target + '</div>' +
+      '<div class="row"><button class="primary" onclick="post(\'/guide?do=set\')">stones are set</button>' +
+      '<button onclick="post(\'/guide?do=skip\')">skip</button><button onclick="post(\'/guide?do=stop\')">stop</button></div>' + scores;
+  } else if (g.phase === 'measuring') {
+    el.innerHTML = '<div class="sub">Step ' + (g.step + 1) + ' of ' + g.steps + ': hands off, testing setting ' +
+      (g.tried + 1) + ' of ' + g.candidates + '</div><div class="target">' + target + '</div>' +
+      '<progress max="' + g.candidates + '" value="' + g.tried + '"></progress>' +
+      '<div class="row"><button onclick="post(\'/guide?do=stop\')">stop</button></div>' + scores;
+  } else {
+    el.innerHTML = '<div class="sub">Done. The best setting is saved and in use.</div>' + scores +
+      '<div class="row"><button onclick="post(\'/guide?do=stop\')">close</button>' +
+      '<button onclick="post(\'/guide?do=start\')">again</button></div>';
+  }
 }
 
 function refresh() {
   return fetch('/state').then(r => r.json()).then(s => {
     state = s;
-    const r = s.reading;
-    document.getElementById('reading').textContent =
-      cell('goals') + '\n' + cell('sets') + '\n' + cell('timeouts') + '\n' +
-      'end      ' + (r.end ?? '?') + ' (settled ' + (s.end ?? '?') + ', score ' + r.endScore.toFixed(2) + ')  side ' + (s.side ?? '?') + '\n' +
-      'conf     ' + r.confidence.toFixed(2) + (r.problems.length ? '\n' + r.problems.join('\n') : '');
-    document.getElementById('phone').textContent =
-      'recording ' + (s.recording ? s.session + '  ' + s.frames + ' frames, ' + s.rawFrames + ' raw, ' + s.skipped + ' skipped' : 'off') + '\n' +
-      'camera    zoom ' + (s.zoom ?? '?') + '  exposure ' + (s.exposure ?? '?') + (s.locked ? ' locked' : ' auto') +
-        (s.mode ? '  [' + s.mode + ']' : '') + '  ' + s.fps.toFixed(1) + ' fps\n' +
-      'calib     ' + s.calibration + '\n' +
-      'sync      ' + (s.sync ?? '-') + '\n' +
-      'focus     ' + (s.focus ?? '-') + '\n' +
-      'exposure  ' + (s.exposureInfo ?? '-');
-    document.getElementById('manual').className = s.manual ? 'on' : '';
-    document.getElementById('auto').className = s.manual ? '' : 'on';
-    if (!synced && s.manual) {
-      const m = s.manual.match(/(\d+) us iso (\d+)/);
-      if (m) { document.getElementById('ns').value = sliderAt(+m[1] * 1000); document.getElementById('iso').value = m[2]; }
-      synced = true;
+    const r = s.reading, t = s.truth || {};
+    const cell = (name, label) => {
+      const got = r[name], want = t[name];
+      const cls = want == null || got == null ? '' : got === want ? 'ok' : 'bad';
+      return label + ' <b class="' + cls + '">' + (got ?? '?') + '</b>';
+    };
+    $('reading').innerHTML = cell('goals', 'goals') + ' · ' + cell('sets', 'sets') + ' · ' + cell('timeouts', 'timeouts');
+    $('readingSub').textContent = 'confidence ' + r.confidence.toFixed(2) + '  ·  end ' + (s.end ?? '?') + '  ·  side ' + s.side +
+      '  ·  ' + s.fps.toFixed(1) + ' fps' + (r.problems.length ? '  ·  ' + r.problems.join(', ') : '');
+
+    renderGuide(s.guide);
+
+    const m = (s.manual || '').match(/(\d+) us iso (\d+)/) || (s.exposureInfo || '').match(/([\d.]+) ms iso (\d+)/);
+    if (m) {
+      const ns = s.manual ? +m[1] * 1000 : +m[1] * 1e6;
+      follow('ns', sliderAt(ns), showNs);
+      follow('iso', m[2], v => String(v));
     }
-    // Follow the phone's zoom (calibration changes it) unless the slider was just moved.
-    if (s.zoom && Date.now() - zoomDragging > 2000) document.getElementById('zoom').value = s.zoom;
-    showManual();
-    document.getElementById('hits').textContent = hits(s);
-    for (const [name, max] of Object.entries(counters)) buttons(name, max);
-    document.getElementById('hand').className = s.hand ? 'warn' : '';
-    document.getElementById('rec').className = s.recording ? 'warn' : '';
-    document.getElementById('rec').textContent = s.recording ? 'stop recording' : 'record';
-    document.getElementById('sweep').className = s.sweep ? 'on' : '';
-    document.getElementById('hold').className = s.hold ? 'warn' : '';
-    const res = document.getElementById('res');
-    const opts = (s.resolutions || []).join(',');
-    if (res.dataset.opts !== opts) {
-      res.dataset.opts = opts;
-      res.innerHTML = (s.resolutions || []).map(r => '<option>' + r + '</option>').join('');
-    }
-    if (s.resolution && document.activeElement !== res) res.value = s.resolution;
-    document.getElementById('side-home').className = s.side === 'home' ? 'on' : '';
-    document.getElementById('side-away').className = s.side === 'away' ? 'on' : '';
-    document.getElementById('hold').textContent = s.hold ? 'held: tap to release' : 'hold';
+    follow('zoom', s.zoom, v => (+v).toFixed(2) + '×');
+    if (s.lensRange) $('lens').max = s.lensRange;
+    const fixed = /lens fixed at ([0-9.]+)/.exec(s.focus || '');
+    if (fixed) follow('lens', fixed[1], v => (+v).toFixed(2) + ' dpt');
+    fillSelect('noise', s.noises, s.noise);
+    fillSelect('edge', s.edges, s.edge);
+    fillSelect('res', s.resolutions, s.resolution);
+    $('camera').textContent = 'exposure ' + (s.exposureInfo ?? '-') + (s.manual ? ' [by hand]' : '') + '\nfocus    ' + (s.focus ?? '-');
+
+    $('rec').className = s.recording ? 'warn' : '';
+    $('rec').textContent = s.recording ? 'stop recording' : 'record';
+    $('recv').textContent = s.recording ? s.session + ', ' + s.frames + ' frames' : '';
+    for (const [name, max] of Object.entries(counters)) truthButtons(name, max);
+    $('hand').className = s.hand ? 'warn' : '';
+
+    $('side-home').className = s.side === 'home' ? 'on' : '';
+    $('side-away').className = s.side === 'away' ? 'on' : '';
+    $('hold').className = s.hold ? 'warn' : '';
+    $('hold').textContent = s.hold ? 'held: tap to release' : 'hold';
+    $('phone').textContent = 'calibration ' + s.calibration + '\nsync        ' + (s.sync ?? '-') +
+      '\nframes      ' + (s.resolution ?? '-') + ', zoom ' + (s.zoom ?? '?') + ', rotation ' + s.rotation + '°';
   }).catch(() => {});
 }
 
 setInterval(refresh, 500);
-setInterval(() => { document.getElementById('live').src = '/frame.jpg?t=' + Date.now(); }, 500);
+setInterval(() => { $('live').src = '/frame.jpg?t=' + Date.now(); }, 1000);
 refresh();
 </script>
 </body>

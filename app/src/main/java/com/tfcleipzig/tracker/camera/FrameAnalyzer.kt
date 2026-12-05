@@ -63,10 +63,12 @@ class FrameAnalyzer(
     private var fps = 0f
 
     override fun onFrame(
-        frame: Frame,
+        cameraFrame: Frame,
         timestampNs: Long,
     ) {
         run {
+            // Read at the size the reader is tuned for; a larger frame is averaged down.
+            val frame = cameraFrame.downTo(READ_WIDTH)
             val age = captureAgeMs(timestampNs)
             val t0 = System.nanoTime()
             framesInWindow++
@@ -112,5 +114,10 @@ class FrameAnalyzer(
                 ),
             )
         }
+    }
+
+    private companion object {
+        /** Width the counters are read at ([Frame.downTo]). */
+        const val READ_WIDTH = 640
     }
 }

@@ -32,6 +32,53 @@ class Frame(
         cy: Int,
     ): Int = v[cy * uvRowStride + cx * uvPixelStride].toInt() and 0xFF
 
+    /**
+     * Halved in both directions, each pixel the mean of 2×2, until no wider than twice [width]
+     * would allow, i.e. down to [width]..2×[width]. Averaging a sharp large frame keeps edges and
+     * cuts noise; the camera's own small sizes come out softer. The reader is tuned for 640×480.
+     */
+    fun downTo(width: Int): Frame {
+        var f = this
+        while (f.width >= 2 * width) f = f.halved()
+        return f
+    }
+
+    private fun halved(): Frame {
+        val w = width / 2
+        val h = height / 2
+        val ny = ByteArray(w * h)
+        for (yy in 0 until h) {
+            val r0 = 2 * yy * yRowStride
+            val r1 = r0 + yRowStride
+            for (xx in 0 until w) {
+                val x = 2 * xx
+                val sum =
+                    (y[r0 + x].toInt() and 0xFF) + (y[r0 + x + 1].toInt() and 0xFF) +
+                        (y[r1 + x].toInt() and 0xFF) + (y[r1 + x + 1].toInt() and 0xFF)
+                ny[yy * w + xx] = ((sum + 2) / 4).toByte()
+            }
+        }
+        val cw = w / 2
+        val ch = h / 2
+        val nu = ByteArray(cw * ch)
+        val nv = ByteArray(cw * ch)
+        for (cy in 0 until ch) {
+            for (cx in 0 until cw) {
+                var su = 0
+                var sv = 0
+                for (dy in 0..1) {
+                    for (dx in 0..1) {
+                        su += u(2 * cx + dx, 2 * cy + dy)
+                        sv += v(2 * cx + dx, 2 * cy + dy)
+                    }
+                }
+                nu[cy * cw + cx] = ((su + 2) / 4).toByte()
+                nv[cy * cw + cx] = ((sv + 2) / 4).toByte()
+            }
+        }
+        return Frame(w, h, ny, w, nu, nv, cw, 1)
+    }
+
     companion object {
         /** Packed ARGB to a planar frame, BT.601 full range like the camera's JPEG/YUV output. */
         fun fromArgb(

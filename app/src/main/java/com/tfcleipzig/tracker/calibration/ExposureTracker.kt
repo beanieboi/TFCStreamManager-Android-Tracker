@@ -20,8 +20,8 @@ import kotlin.math.ln
 class ExposureTracker(
     private val targetLuma: Float,
     exposure: Exposure,
-    private val window: Int = 50,
-    private val settle: Int = 15,
+    private val window: Int = 10,
+    private val settle: Int = 1,
     private val band: Float = 0.2f,
     private val minExposureNs: Long = 100_000,
     private val maxExposureNs: Long = 30_000_000,
@@ -67,8 +67,11 @@ class ExposureTracker(
     private fun split(value: Double): Exposure = split(value, minExposureNs, maxExposureNs, minIso, maxIso)
 
     companion object {
-        /** The ISO exposure time is set at first; noise rises with ISO. */
-        const val BASE_ISO = 400
+        /**
+         * The ISO exposure time is set at first; noise rises with ISO. The counters stand still
+         * and frames come slowly, so a long exposure at low ISO costs nothing.
+         */
+        const val BASE_ISO = 100
 
         fun split(
             value: Double,
