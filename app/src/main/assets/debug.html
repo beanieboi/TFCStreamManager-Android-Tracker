@@ -50,6 +50,8 @@
 
 <div class="card" id="guide"></div>
 
+<div class="card" id="collect"></div>
+
 <details id="cameraBox">
   <summary>Camera</summary>
   <div class="row"><span class="label">exposure</span><input id="ns" type="range" min="0" max="1000"><span id="nsv" class="value"></span></div>
@@ -190,6 +192,32 @@ function renderGuide(g) {
   }
 }
 
+function renderCollect(c) {
+  const el = $('collect');
+  if (!c) {
+    el.innerHTML = '<div class="sub">Guided recording: you set the stones as asked, the phone records a few ' +
+      'stills of each at the current settings, for tuning the reader offline.</div>' +
+      '<div class="row"><button class="primary" onclick="post(\'/collect?do=start\')">start guided recording</button></div>';
+    return;
+  }
+  const t = c.target;
+  const target = 'goals <b>' + t.goals + '</b> · sets <b>' + t.sets + '</b> · timeouts <b>' + t.timeouts + '</b>';
+  const tally = '<div class="sub">read so far: <b class="ok">' + c.right + '</b> right · ' + c.unread +
+    ' unread · <b class="bad">' + c.wrong + '</b> wrong</div>';
+  const stop = '<button onclick="post(\'/collect?do=stop\')">stop</button>';
+  if (c.phase === 'set_stones') {
+    el.innerHTML = '<div class="sub">Combination ' + (c.step + 1) + ' of ' + c.steps + ': set the stones to</div>' +
+      '<div class="target">' + target + '</div><div class="sub"><b>' + t.hint + '</b></div>' +
+      '<div class="row"><button class="primary" onclick="post(\'/collect?do=set\')">stones are set</button>' +
+      '<button onclick="post(\'/collect?do=skip\')">skip</button>' + stop + '</div>' + tally;
+  } else {
+    el.innerHTML = '<div class="sub">Combination ' + (c.step + 1) + ' of ' + c.steps + ': hands off, recording</div>' +
+      '<div class="target">' + target + '</div>' +
+      '<progress max="' + c.frames + '" value="' + c.kept + '"></progress>' +
+      '<div class="row">' + stop + '</div>' + tally;
+  }
+}
+
 function refresh() {
   return fetch('/state').then(r => r.json()).then(s => {
     state = s;
@@ -204,6 +232,7 @@ function refresh() {
       '  ·  ' + s.fps.toFixed(1) + ' fps' + (r.problems.length ? '  ·  ' + r.problems.join(', ') : '');
 
     renderGuide(s.guide);
+    renderCollect(s.collect);
 
     const m = (s.manual || '').match(/(\d+) us iso (\d+)/) || (s.exposureInfo || '').match(/([\d.]+) ms iso (\d+)/);
     if (m) {

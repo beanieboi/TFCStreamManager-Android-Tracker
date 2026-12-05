@@ -37,6 +37,7 @@ import com.tfcleipzig.tracker.camera.CameraPipeline
 import com.tfcleipzig.tracker.camera.FrameAnalyzer
 import com.tfcleipzig.tracker.databinding.ActivityMainBinding
 import com.tfcleipzig.tracker.debug.CameraSweep
+import com.tfcleipzig.tracker.debug.Collector
 import com.tfcleipzig.tracker.debug.DebugPage
 import com.tfcleipzig.tracker.debug.DebugServer
 import com.tfcleipzig.tracker.debug.PhotoCheck
@@ -107,6 +108,9 @@ class MainActivity : AppCompatActivity() {
 
     /** Guided calibration from the debug page, fed from the analysis thread; null when none runs. */
     @Volatile private var guide: Guide? = null
+
+    /** Guided recording from the debug page, fed from the analysis thread; null when none runs. */
+    @Volatile private var collector: Collector? = null
 
     /** The guide started the recording, so it stops it too. */
     private var guideRecords = false
@@ -597,6 +601,18 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
 
+                override val collector get() = this@MainActivity.collector
+
+                override fun collect(action: String) =
+                    runOnUiThread {
+                        when (action) {
+                            "start" -> startCollecting()
+                            "set" -> collectStonesSet()
+                            "skip" -> collector?.let { c -> applyCollect(c, c.skip()) }
+                            "stop" -> stopCollecting()
+                        }
+                    }
+
                 override fun photo(): ByteArray? {
                     val done = java.util.concurrent.CountDownLatch(1)
                     var bytes: ByteArray? = null
@@ -615,8 +631,54 @@ class MainActivity : AppCompatActivity() {
             }
     }
 
+    /** Starts guided recording at the current settings; main thread. */
+    private fun startCollecting() {
+        if (guide != null) stopGuide()
+        val c = Collector(seed = COLLECT_SEED, startAt = settings.collectStep)
+        collector = c
+        guideRecords = !recorder.recording
+        if (guideRecords) recorder.start()
+        Log.i(TAG, "guided recording from step ${c.step}")
+        applyCollect(c, c.begin())
+    }
+
+    private fun stopCollecting() {
+        collector = null
+        if (guideRecords) recorder.stop()
+        guideRecords = false
+        recorder.truth = null
+        recorder.handInView = false
+    }
+
+    /** Does what the collector asks; main thread. */
+    private fun applyCollect(
+        c: Collector,
+        command: Collector.Command,
+    ) {
+        if (collector !== c) return
+        when (command) {
+            is Collector.Command.SetStones -> {
+                settings.collectStep = c.step
+                recorder.truth = null
+                recorder.handInView = true
+            }
+            is Collector.Command.Record -> {
+                val p = command.position
+                recorder.truth = Recording.Truth(p.goals, p.sets, p.timeouts)
+                recorder.handInView = false
+                recorder.mark("stones ${p.style.name.lowercase()}: ${p.style.hint}")
+            }
+        }
+    }
+
+    private fun collectStonesSet() {
+        val c = collector ?: return
+        c.stonesSet()?.let { applyCollect(c, it) }
+    }
+
     /** Starts guided calibration at the current settings; main thread. */
     private fun startGuide() {
+        if (collector != null) stopCollecting()
         calibrator = null
         stopSweep(restore = false)
         tracker = null
@@ -830,7 +892,10 @@ class MainActivity : AppCompatActivity() {
                 if (needsFocus && calibrator == null) focusOnCounters(s)
                 val c = calibrator
                 val g = guide
-                if (g != null) {
+                val col = collector
+                if (col != null) {
+                    col.feed(s.counters)?.let { command -> runOnUiThread { applyCollect(col, command) } }
+                } else if (g != null) {
                     // While the stones are moved, readings just show on the page.
                     g.feed(s.counters)?.let { command -> runOnUiThread { applyGuide(g, command) } }
                 } else if (c != null) {
@@ -1073,6 +1138,9 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_HOLD = "hold"
         const val LOST_FRAMES = 3
         const val PHOTO_TIMEOUT_S = 10L
+
+        /** Guided recording's order of combinations: fixed, so it can resume where it stopped. */
+        const val COLLECT_SEED = 1L
         const val SYNC_RETRY_MS = 2000L
 
         /** How often the phone reports to the server. */

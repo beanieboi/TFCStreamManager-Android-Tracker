@@ -77,6 +77,11 @@ class TrackerSettings(
         get() = prefs.getInt(KEY_FRAME_WIDTH, CameraPipeline.ANALYSIS_SIZE.width)
         set(value) = prefs.edit { putInt(KEY_FRAME_WIDTH, value) }
 
+    /** How far guided recording got through its combinations. */
+    var collectStep: Int
+        get() = prefs.getInt(KEY_COLLECT_STEP, 0)
+        set(value) = prefs.edit { putInt(KEY_COLLECT_STEP, value) }
+
     /** Fixed lens position in diopters; null until focused once (autofocus). */
     var lensDiopters: Float?
         get() = prefs.getFloat(KEY_LENS, -1f).takeIf { it >= 0f }
@@ -131,6 +136,7 @@ class TrackerSettings(
         const val KEY_FRAME_WIDTH = "frame_width"
         const val KEY_NOISE = "noise"
         const val KEY_LENS = "lens_diopters"
+        const val KEY_COLLECT_STEP = "collect_step"
         const val KEY_EDGE = "edge"
     }
 }

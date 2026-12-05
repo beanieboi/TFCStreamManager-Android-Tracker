@@ -117,6 +117,12 @@ class DebugPage(
         /** start, set (the stones are set), skip, stop. */
         fun guide(action: String)
 
+        /** Guided recording, running; null when none. */
+        val collector: Collector?
+
+        /** start, set (the stones are set), skip, stop. */
+        fun collect(action: String)
+
         /** A full-size JPEG from the camera's photo path; null if there is none. Blocking. */
         fun photo(): ByteArray?
     }
@@ -155,6 +161,7 @@ class DebugPage(
             "/zoom" -> p["ratio"]?.toFloatOrNull()?.let(host::zoom)
             "/lens" -> host.lens(p["d"]?.toFloatOrNull())
             "/guide" -> p["do"]?.let(host::guide)
+            "/collect" -> p["do"]?.let(host::collect)
             "/side" -> p["v"]?.let(host::side)
             "/resolution" -> p["w"]?.toIntOrNull()?.let(host::resolution)
             "/processing" -> host.processing(p["noise"], p["edge"])
@@ -203,6 +210,7 @@ class DebugPage(
             put("focus", host.focus)
             put("lensRange", host.lensRange)
             host.guide?.let { g -> put("guide", guideJson(g)) }
+            host.collector?.let { c -> put("collect", collectJson(c)) }
             put("hold", host.hold)
             put("sweep", host.sweeping)
             put("recording", recorder.recording)
@@ -212,6 +220,24 @@ class DebugPage(
             put("skipped", recorder.skipped)
         }.toString()
     }
+
+    private fun collectJson(c: Collector) =
+        buildJsonObject {
+            put("phase", c.phase.name.lowercase())
+            put("step", c.step % c.positions.size)
+            put("steps", c.positions.size)
+            put("kept", c.kept)
+            put("frames", c.frames)
+            put("right", c.right)
+            put("unread", c.unread)
+            put("wrong", c.wrong)
+            putJsonObject("target") {
+                put("goals", c.position.goals)
+                put("sets", c.position.sets)
+                put("timeouts", c.position.timeouts)
+                put("hint", c.position.style.hint)
+            }
+        }
 
     private fun guideJson(g: Guide) =
         buildJsonObject {
