@@ -1,10 +1,10 @@
-# Ceiling mount for the tracker phone (Oukitel WP5) on a 48.3 mm pipe.
+# Mount for the tracker phone (Oukitel WP5) on the 21 mm rod of a magic arm (was: a 48.3 mm pipe).
 #
 # Build:  /Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd phone_mount.py
 # Writes phone_mount.FCStd (assembly) and one STL per part, in print orientation, next to this file.
 #
-# Global frame: pipe along X, pipe axis at z=0. The phone hangs below the pipe, screen up (towards the
-# pipe), camera down through the open floor of the cradle.
+# Global frame: rod ("pipe") along X, its axis at z=0. The phone hangs below the rod, screen up
+# (towards the rod), camera down through the open floor of the cradle.
 #
 # Two adjustment axes:
 #   - pitch (along the phone): turn the clamp on the pipe (loosen the two clamp bolts)
@@ -25,10 +25,10 @@ V = App.Vector
 OUT = os.path.dirname(os.path.abspath(__file__))
 
 # --- parameters --------------------------------------------------------------------------------
-PIPE_D = 48.3
-CLAMP_ID = 48.6          # sets the outside of the ring (with CLAMP_WALL), kept from the first print
-CLAMP_BORE = 50.0        # bore of both halves: 48.6 didn't close on the real pipe (ears ~4 mm apart,
-                         # printed bore undersize)
+PIPE_D = 21.0            # magic arm rod (was a 48.3 mm pipe)
+CLAMP_ID = PIPE_D + 0.3  # sets the outside of the ring (with CLAMP_WALL)
+CLAMP_BORE = PIPE_D + 1.7  # bore of both halves: on the 48.3 pipe a 48.6 bore didn't close (ears
+                           # ~4 mm apart, printed bore undersize); 50.0 did, so keep the +1.7
 CLAMP_SPLIT_GAP = 0.75   # removed from the lower half at the split plane
 CLAMP_SPLIT_GAP_TOP = 1.5  # and from the upper one: with both bores at 50 the halves would touch
                            # before they grip a 48.3 pipe; this leaves ~0.5 mm to squeeze
@@ -37,8 +37,8 @@ CLAMP_W = 30.0           # along the pipe
 EAR_H = 10.0             # each half's ear height from the split plane
 EAR_H_BOTTOM = 16.0      # lower ear: the ring bulged below a 10 mm ear and covered the inner side of
                          # the nut trap; at 16 the ear's underside is below the ring (z=-14 there)
-BOLT_Y = 32.0            # clamp bolt centre from pipe axis
-EAR_END = 39.0
+BOLT_Y = 19.0            # clamp bolt centre from pipe axis: ~2.8 mm between nut trap and bore
+EAR_END = 28.0
 
 M6_HOLE = 6.4
 M6_HEAD_D = 13.5         # clearance for the clamp screw heads (pan head ISO 7045: 12 mm), cut
@@ -49,7 +49,8 @@ M4_HOLE = 4.4
 M4_NUT_AF = 7.3
 M4_NUT_T = 3.6
 
-HINGE_Z = -62.0          # hinge axis height (global)
+HINGE_Z = -(CLAMP_ID / 2 + CLAMP_WALL) - 31.7  # hinge axis height (global): same drop below the
+                                                # ring as on the pipe version (-62 there)
 TAB_T = 10.0             # tab slot between the cheeks (along Y), sets the cheek spacing
 TAB_SHAVE = 0.4          # taken off each face of the tab itself: 0.15 mm was too tight in print
 HUB_R = 12.0             # hinge hub radius = tooth ring radius
