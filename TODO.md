@@ -3,6 +3,8 @@
 State on 2026-12-06. Both phones run the release build from `9d436db` (APK sha256 `5fc64286…`)
 and read correctly: tracker1 (`.4.80`, away) goals 3, sets 3, timeouts 0; tracker2 (`.4.228`, home)
 goals 4, sets 0, timeouts 0.
+Code since then (`65b562e`..`5a6884d`, not yet confirmed on the phones): per-bar reader, zoom kept on
+recalibration, targeted guided recording. Deploy that build before judging the phones.
 
 ## What happened today
 
@@ -37,6 +39,19 @@ them yet.
    left 12 of 13 reference photos (worn, smaller dots) unread. Left over (needs #6): in 16-15-23 a
    small glare blob left of the goal bar stands in for a missed outer goal dot (goals one low); a
    stray exactly one pitch beside a bar whose own outer dot was missed.
+1b. **Zoom and focus kept: done 2026-12-06.** Zoom and lens were already saved; now the
+   automatic recalibration (counters lost for 3 frames) also keeps the zoom and only looks for
+   rotation and exposure (`Calibrator(keepZoom = true)`). Full calibration only on first start or by
+   hand. `DotSimulationTest` scales the frames: ×0.7 to ×1.07 read as recorded, 0 wrong on clean
+   frames; from ×1.15 the goal bar hits the frame edge (unread, not wrong).
+1c. **Targeted guided recording: done 2026-12-06** (`Collector.plan`, 26 positions instead of 96).
+   The bars read on their own, so only per-bar states matter. Weak states as recorded (unread
+   share, never wrong): goals 0 24 %, 1 27 %, 6 22 %, 5 15 %; set bar 0/0 and 0/2 26-27 %, 1/1, 3/0,
+   3/1, 2/2 14-20 %, 0/1 only 9 frames. Those come in all three styles, the rest once.
+   **Next:** copy the new sessions into `recordings/` (evening 2026-12-06, both phones), run
+   `SIM=1 nix develop -c ./gradlew :app:testDebugUnitTest --tests '*DotSimulationTest*' --rerun` and
+   compare the per-bar-state table at the end of `app/build/reports/dot-simulation.txt` with the
+   numbers above; any WRONG line is the priority. Then rerun the plan targets if they changed.
 2. **Turn the stills into a test** that reads every frame in `testdata/stills */` and checks the
    score in the name (never wrong; count how many are read).
 3. **Learn the face colour at calibration** instead of fixed U/V limits: sample the green around
