@@ -36,6 +36,10 @@ data class TrackerReport(
         val level: Int?,
         val charging: Boolean?,
         @SerialName("temperature_c") val temperatureC: Float?,
+        /** On external power. False on battery: the camera goes off after a minute, and the kernel shuts the phone down below 70 %. */
+        val plugged: Boolean? = null,
+        /** While the battery is too low to track: the level at which the camera comes back on; null while tracking. */
+        @SerialName("camera_off_until") val cameraOffUntil: Int? = null,
     )
 
     @Serializable

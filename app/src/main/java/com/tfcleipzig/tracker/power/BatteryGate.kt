@@ -18,7 +18,7 @@ class BatteryGate(
     private val context: Context,
     /** Called on the main thread when the gate opens or closes or the battery level changes. */
     private val onChange: (open: Boolean, level: Int) -> Unit,
-    private val openAt: Int = 15,
+    val openAt: Int = 15,
     private val closeAt: Int = 10,
 ) {
     /** Tracking may run. */

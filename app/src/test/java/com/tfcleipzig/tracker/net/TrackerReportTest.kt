@@ -18,7 +18,7 @@ class TrackerReportTest {
                 ip = "192.168.1.48",
                 debugUrl = "http://192.168.1.48:8081/",
                 uptimeS = 1234,
-                battery = TrackerReport.Battery(87, true, 31.5f),
+                battery = TrackerReport.Battery(12, true, 31.5f, plugged = true, cameraOffUntil = 15),
                 wifiRssi = -69,
                 tableEnd = "A",
                 side = "home",
@@ -49,7 +49,7 @@ class TrackerReportTest {
             ),
             json.keys,
         )
-        assertEquals(setOf("level", "charging", "temperature_c"), (json["battery"] as JsonObject).keys)
+        assertEquals(setOf("level", "charging", "temperature_c", "plugged", "camera_off_until"), (json["battery"] as JsonObject).keys)
         assertEquals(setOf("goals", "sets", "timeouts", "confidence", "problems"), (json["reading"] as JsonObject).keys)
         assertEquals(
             setOf("fps", "zoom", "rotation", "exposure_ns", "iso", "stone_luma", "target_luma", "read_ms"),

@@ -204,7 +204,7 @@ class MainActivity : AppCompatActivity() {
         wifi = WifiAwake(this).also { it.start() }
         battery =
             BatteryGate(this, onChange = { open, level ->
-                batteryStatus = if (open) "battery $level %" else "battery $level %: charging to 15 % before tracking"
+                batteryStatus = if (open) "battery $level %" else "battery $level %: charging to ${battery.openAt} % before tracking"
                 if (open != cameraGateOpen) {
                     cameraGateOpen = open
                     camera.setEnabled(open)
@@ -307,6 +307,7 @@ class MainActivity : AppCompatActivity() {
             battery?.getIntExtra(BatteryManager.EXTRA_STATUS, -1)?.takeIf { it >= 0 }?.let {
                 it == BatteryManager.BATTERY_STATUS_CHARGING || it == BatteryManager.BATTERY_STATUS_FULL
             }
+        val plugged = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)?.takeIf { it >= 0 }?.let { it != 0 }
         val temperature =
             battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)?.takeIf { it != Int.MIN_VALUE }?.let {
                 it /
@@ -329,7 +330,7 @@ class MainActivity : AppCompatActivity() {
             ip = ip,
             debugUrl = ip?.let { "http://$it:${DebugServer.PORT}/" },
             uptimeS = SystemClock.elapsedRealtime() / 1000,
-            battery = TrackerReport.Battery(level, charging, temperature),
+            battery = TrackerReport.Battery(level, charging, temperature, plugged, if (cameraGateOpen == false) this.battery.openAt else null),
             wifiRssi = rssi,
             tableEnd = end?.name,
             side = settings.side.name.lowercase(),
