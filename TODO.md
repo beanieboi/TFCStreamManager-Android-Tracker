@@ -1,10 +1,8 @@
 # TODO: counter detection reliability
 
-State on 2026-12-06. Both phones run the release build from `9d436db` (APK sha256 `5fc64286…`)
-and read correctly: tracker1 (`.4.80`, away) goals 3, sets 3, timeouts 0; tracker2 (`.4.228`, home)
-goals 4, sets 0, timeouts 0.
-Code since then (`65b562e`..`5a6884d`, not yet confirmed on the phones): per-bar reader, zoom kept on
-recalibration, targeted guided recording. Deploy that build before judging the phones.
+State on 2026-12-06 evening. Both phones run the release build from `7c1b849` plus the steady
+reading card on the debug page: per-bar reader, zoom kept on recalibration, targeted guided
+recording. That afternoon they still ran `9d436db` (the green face fix below).
 
 ## What happened today
 
@@ -48,10 +46,17 @@ them yet.
    The bars read on their own, so only per-bar states matter. Weak states as recorded (unread
    share, never wrong): goals 0 24 %, 1 27 %, 6 22 %, 5 15 %; set bar 0/0 and 0/2 26-27 %, 1/1, 3/0,
    3/1, 2/2 14-20 %, 0/1 only 9 frames. Those come in all three styles, the rest once.
-   **Next:** copy the new sessions into `recordings/` (evening 2026-12-06, both phones), run
-   `SIM=1 nix develop -c ./gradlew :app:testDebugUnitTest --tests '*DotSimulationTest*' --rerun` and
-   compare the per-bar-state table at the end of `app/build/reports/dot-simulation.txt` with the
-   numbers above; any WRONG line is the priority. Then rerun the plan targets if they changed.
+   **Recorded 2026-12-06 evening** (lamp light, build `7c1b849`, the stones always matched the
+   request): `collect-80/2026-12-06-22-21-10` 231 of 234 read, `collect-228/2026-12-06-22-33-27`
+   219 of 234, 0 wrong. Both are only on the Mac so far: `rex cp` them to gamer (`Games`). Simulation
+   over all 1346 recorded frames: 85 % fully read as recorded, 0 wrong; unread per state now goals 0
+   17 %, 1 19 %, 6 11 %, 5 9 %, sets 0/0 19 %, 0/2 22 %, 3/1 17 %, 0/1 3 % of 63 frames. The 16
+   wrong reads are all under perturbation in the 2026-12-05 sessions (dropped dot, stray dot).
+   tracker2's 15 misses are two positions:
+   - goals 1 sets 3 timeouts 1, all 9 frames "sets: 4 dots": the timeout stones sit loose, one
+     stone alone between free rod on both sides, and its dot is dropped (lone blob or end cap; #6).
+   - goals 4 sets 2 timeouts 0, 6 of 9 "goals: 6 dots": the two leftmost green goal stones show
+     grey, glare-washed dots and one is missed. Renewing those dots may help as much as code.
 2. **Turn the stills into a test** that reads every frame in `testdata/stills */` and checks the
    score in the name (never wrong; count how many are read).
 3. **Learn the face colour at calibration** instead of fixed U/V limits: sample the green around
