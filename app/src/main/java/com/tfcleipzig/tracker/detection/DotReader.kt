@@ -195,12 +195,15 @@ class DotReader : CounterReader {
             .map { it.dot }
     }
 
-    /** Green face pixel: bright enough, U and V clearly below neutral. */
+    /**
+     * Green face pixel: bright enough, V clearly below neutral, U not above it. Under daylight the
+     * faces turn yellowish: V stays well below neutral (-47 to -60) but U sits near it (+1 to -16).
+     */
     private fun isFace(
         frame: Frame,
         x: Int,
         y: Int,
-    ) = frame.luma(x, y) >= MIN_FACE_LUMA && frame.u(x / 2, y / 2) - 128 <= -MIN_GREEN && frame.v(x / 2, y / 2) - 128 <= -MIN_GREEN
+    ) = frame.luma(x, y) >= MIN_FACE_LUMA && frame.u(x / 2, y / 2) - 128 <= MAX_FACE_U && frame.v(x / 2, y / 2) - 128 <= -MIN_GREEN
 
     /**
      * Mean luma of the green face pixels in the (2 [BLACK_WINDOW] + 1)² box around each pixel, or
@@ -634,6 +637,7 @@ class DotReader : CounterReader {
         /** A ring point is green face: this bright, U and V this far below neutral; most points must be. */
         const val MIN_FACE_LUMA = 75
         const val MIN_GREEN = 10
+        const val MAX_FACE_U = 5
         const val MIN_RING_GREEN = 0.6f
 
         /** Blob shape: area in pixels, share of its box filled. */
