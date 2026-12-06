@@ -28,19 +28,15 @@ them yet.
 
 ## Next
 
-1. **Row search per block.** `DotReader.read` (`DotReader.kt:47-55`) still needs exactly 12 dots on
-   the line and splits at the widest gap; one stray or missing dot blanks goals, sets and timeouts.
-   Plan:
-   - keep `row()` (line through all dots) and `pitch()`;
-   - split the row into bars at gaps wider than ~4.5 pitches (bar gap ≈ 8.7 pitches, free rod
-     ≤ ~3); singletons are stray; the two biggest clusters, left = set bar, right = goal bar;
-     with only one cluster decide by count (5 or 7);
-   - `withoutEndCaps`, `withoutLoneBlobs` (extra = bar size − its stones), the frame edge margin
-     and `rods()` per bar, ranges clipped at the midpoint between the bars;
-   - a bad bar only nulls its own counts with a problem ("sets: 4 dots"); `endReader.end` and
-     `stoneLuma` need both bars, skip them (end null) when one is missing.
-   - Test: per-block cases in `DotReaderTest`, the stills above (one bar with a dot removed or a
-     stray added), and `DotReaderPhotosTest` must still read none wrong.
+1. **Row search per block: done 2026-12-06.** `DotReader.read` reads each bar on its
+   own; see docs/counter-reader.md "Dot reader" for the rules and `DotSimulationTest` for numbers.
+   Measured on the recordings: inside a bar gaps reach 5.2 pitches (sets 3, timeouts 0), so the
+   split is at 6.8, not 4.5 as planned. Touching stones are 0.87 to 1.01 apart, so `CAP_GAP` 0.9
+   can't tell caps from stones by distance; close pairs are read both ways instead. Tried and
+   dropped: a minimum dot size (0.75 of the bar's median) cut wrong reads in the simulation but
+   left 12 of 13 reference photos (worn, smaller dots) unread. Left over (needs #6): in 16-15-23 a
+   small glare blob left of the goal bar stands in for a missed outer goal dot (goals one low); a
+   stray exactly one pitch beside a bar whose own outer dot was missed.
 2. **Turn the stills into a test** that reads every frame in `testdata/stills */` and checks the
    score in the name (never wrong; count how many are read).
 3. **Learn the face colour at calibration** instead of fixed U/V limits: sample the green around

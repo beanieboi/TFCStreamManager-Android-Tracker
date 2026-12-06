@@ -15,9 +15,11 @@ import kotlin.math.sqrt
  *    and ringed by green face (black). A pink dot on green has no brightness contrast, only colour,
  *    which the camera keeps at half resolution; a black one stands out by brightness alone.
  * 2. The counter row: the line most dots of one size sit on (the camera may be rolled a little).
- * 3. Bars: the row splits at its widest gap into the set bar (left, 5 stones) and the goal bar
- *    (right, 7 stones). Any other number of dots, and nothing is read: a hand, glare or something
- *    lying on the bars.
+ * 3. Bars: the row splits at gaps wider than any inside a bar into the set bar (left, 5 stones)
+ *    and the goal bar (right, 7 stones). Each bar drops its end caps, the stop's rod stub and
+ *    blobs that aren't stone-like, then must have exactly its number of dots and the length that
+ *    fits its count; otherwise that bar is not read (a hand, glare, something on it), the other
+ *    still is.
  * 4. Free rod: the stretches of a bar without stones show the rod, a thin bright line with dark
  *    above and below. Where it is says how the stones are split, including when all of a bar's
  *    stones sit together at one end (goals 0 or 7).
@@ -47,74 +49,202 @@ class DotReader : CounterReader {
         val row = row(dots) ?: return fail("no row of dots (${dots.size} dots)")
         val (line, found) = row
         val pitch = pitch(found) ?: return fail("no pitch", line)
-        val onRow = withoutLoneBlobs(frame, line, withoutEndCaps(found, pitch), pitch)
-        if (onRow.size != SET_STONES + GOAL_STONES) return fail("${onRow.size} dots in the row", line)
-
-        // The widest gap separates the bars; the set bar is on the left.
-        val split = (1 until onRow.size).maxBy { onRow[it].x - onRow[it - 1].x }
-        if (split != SET_STONES) return fail("bars of $split and ${onRow.size - split} dots", line)
-        val setDots = onRow.subList(0, split)
-        val goalDots = onRow.subList(split, onRow.size)
-        val between = (setDots.last().x + goalDots.first().x) / 2
-
+        val groups = bars(found, pitch)
         val problems = mutableListOf<String>()
-        val reach = (FREE_REACH * pitch).toInt()
-        val setFrom = (setDots.first().x - reach).toInt()
-        val goalTo = (goalDots.last().x + reach).toInt()
-        // Only a stone at the very edge may be cut off (then the dots don't add up anyway); free rod
-        // beyond the frame is searched as far as the frame goes.
-        val margin = EDGE_MARGIN * pitch
-        if (setDots.first().x < margin || goalDots.last().x > frame.width - 1 - margin) problems += "bars at the frame edge"
-        val rods = rods(frame, line, onRow, pitch, max(0, setFrom), min(frame.width - 1, goalTo))
-        val setRods = rods.filter { it.end <= between }
-        val goalRods = rods.filter { it.start >= between }
 
-        val setBar = bar(setDots, setRods, pitch, SET_STONES)
-        val goalBar = bar(goalDots, goalRods, pitch, GOAL_STONES)
-
-        // Each block is read on its own, from the gaps between its stones that show free rod (a rod
-        // broken by a glint is still one gap): goals on the goal bar, and on the set bar the sets
-        // (stones 1-3) and timeouts (4-5), which a thin fixed stop between stones 3 and 4 keeps apart:
-        // they can touch across it.
-        val goalGaps = gaps(goalDots, goalRods)
-        val goals =
-            when {
-                problems.isNotEmpty() -> null
-                goalGaps.size != 1 -> null.also { problems += "goals: ${goalGaps.size} free stretches" }
-                !regular(goalDots, goalRods, pitch) -> null.also { problems += "goals: stones not evenly spaced" }
-                else -> GOAL_STONES - goalGaps.single()
+        // Each bar is cleaned and read on its own, so a stray or missing dot on one bar only blanks
+        // that bar's counts. With one bar in view, which bar it is must be clear from its dots.
+        var set: BarRead? = null
+        var goal: BarRead? = null
+        val whole = 0..frame.width - 1
+        when (groups.size) {
+            0 -> return fail("no bar in ${found.size} dots", line)
+            1 -> {
+                val asSet = readBar(frame, line, groups[0], pitch, SET_STONES, whole)
+                val asGoal = readBar(frame, line, groups[0], pitch, GOAL_STONES, whole)
+                when {
+                    asSet.chosen != null && asGoal.chosen == null -> set = asSet
+                    asGoal.chosen != null && asSet.chosen == null -> goal = asGoal
+                    else -> return fail("one bar of ${groups[0].size} dots", line)
+                }
             }
-        var sets: Int? = null
-        var timeouts: Int? = null
-        if (problems.none { it.startsWith("bars") }) {
-            val setGaps = gaps(setDots, setRods)
-            val stop = SET_SECTION in setGaps
-            val setBlock = setDots.take(SET_SECTION)
-            val timeoutBlock = setDots.drop(SET_SECTION)
-            // Gap g has g stones left of it: 0-2 split the sets, 4-5 the timeouts.
-            val inSets = setGaps.filter { it < SET_SECTION }
-            when {
-                inSets.size > 1 -> problems += "sets: ${inSets.size} free stretches"
-                inSets.isEmpty() && !stop -> problems += "sets: no free rod"
-                !regular(setBlock, setRods, pitch) -> problems += "sets: stones not evenly spaced"
-                else -> sets = inSets.singleOrNull() ?: SET_SECTION
-            }
-            val inTimeouts = setGaps.filter { it > SET_SECTION }
-            when {
-                inTimeouts.size > 1 -> problems += "timeouts: ${inTimeouts.size} free stretches"
-                inTimeouts.isEmpty() && !stop -> problems += "timeouts: no free rod"
-                !regular(timeoutBlock, setRods, pitch) -> problems += "timeouts: stones not evenly spaced"
-                // Stones right of the rod are timeouts left; with the rod at the stop, none.
-                else -> timeouts = inTimeouts.singleOrNull()?.let { it - SET_SECTION } ?: 0
+            else -> {
+                val between = ((groups[0].last().x + groups[1].first().x) / 2).toInt()
+                set = readBar(frame, line, groups[0], pitch, SET_STONES, 0..between)
+                goal = readBar(frame, line, groups[1], pitch, GOAL_STONES, between..frame.width - 1)
             }
         }
+        problems += set?.problems ?: listOf("sets: no bar")
+        problems += goal?.problems ?: listOf("goals: no bar")
+        val goals = goal?.counts?.get(0)
+        val sets = set?.counts?.get(0)
+        val timeouts = set?.counts?.get(1)
 
-        val (end, endScore) = endReader.end(frame, line, setBar, goalBar)
+        val setBar = set?.chosen?.let { bar(it.dots, it.rods, pitch, SET_STONES) }
+        val goalBar = goal?.chosen?.let { bar(it.dots, it.rods, pitch, GOAL_STONES) }
+        val (end, endScore) = if (setBar != null && goalBar != null) endReader.end(frame, line, setBar, goalBar) else null to 0f
         val read = listOf(goals, sets, timeouts).count { it != null } / 3f
-        val spacing = 1f - (spread(onRow, rods, pitch) / MAX_SPREAD).coerceIn(0f, 1f)
+        val stones = set?.chosen?.dots.orEmpty() + goal?.chosen?.dots.orEmpty()
+        val rods = set?.chosen?.rods.orEmpty() + goal?.chosen?.rods.orEmpty()
+        val spacing = 1f - (spread(stones, rods, pitch) / MAX_SPREAD).coerceIn(0f, 1f)
         val confidence = read * (0.5f + 0.5f * spacing)
-        val luma = endReader.stoneLuma(frame, line, setBar, goalBar)
+        val luma = if (setBar != null && goalBar != null) endReader.stoneLuma(frame, line, setBar, goalBar) else null
         return TableEndReader.Reading(goals, sets, timeouts, line, setBar, goalBar, problems, end, endScore, confidence, luma)
+    }
+
+    /** One way to take a bar's blobs as its stones, and the free rod that leaves. */
+    private class Layout(
+        val dots: List<Dot>,
+        val rods: List<Rod>,
+        /** Why these can't be the bar's stones (count, frame edge); null when they can. */
+        val problem: String?,
+    )
+
+    /**
+     * A bar read: [counts] are goals, or sets and timeouts. [chosen] is a layout of the right
+     * number of stones that reads them, for drawing and the end check; null when there is none.
+     */
+    private class BarRead(
+        val counts: List<Int?>,
+        val chosen: Layout?,
+        val problems: List<String>,
+    )
+
+    /**
+     * Reads one bar from its blobs. Of a pair of blobs too close to both be stones, one is an end
+     * cap, the rod's stub or a stray, and which one isn't always clear: every choice is read, and
+     * a count stands only if all choices that give one agree. Taking a cap for its stone moves no
+     * stone across the free rod, so caps don't make a bar ambiguous; a stray next to a stone may.
+     */
+    private fun readBar(
+        frame: Frame,
+        line: StoneLine.Line,
+        blobs: List<Dot>,
+        pitch: Float,
+        stones: Int,
+        range: IntRange,
+    ): BarRead {
+        val names = if (stones == SET_STONES) listOf("sets", "timeouts") else listOf("goals")
+        val reads =
+            endCapVariants(blobs, pitch).map { variant ->
+                val layout = layout(frame, line, withoutLoneBlobs(frame, line, variant, pitch, blobs), pitch, stones, range)
+                val problems = mutableListOf<String>()
+                val counts =
+                    when {
+                        layout.problem != null -> names.map { null }.also { problems += layout.problem }
+                        stones == SET_STONES -> readSets(layout, pitch, problems).toList()
+                        else -> listOf(readGoals(layout, pitch, problems))
+                    }
+                Triple(layout, counts, problems)
+            }
+        val problems = mutableListOf<String>()
+        val counts =
+            names.indices.map { i ->
+                val values = reads.mapNotNull { it.second[i] }.toSortedSet()
+                if (values.size > 1) problems += "${names[i]}: ${values.joinToString(" or ")}"
+                values.singleOrNull()
+            }
+        if (counts.any { it == null }) {
+            // Why, from the choice that got furthest.
+            reads.maxBy { (l, c, _) -> (if (l.problem == null) 10 else 0) + c.count { it != null } }.third.forEach {
+                if (it !in problems) problems += it
+            }
+        }
+        val chosen = reads.firstOrNull { it.first.problem == null && it.second == counts }?.first
+        return BarRead(counts, chosen, problems)
+    }
+
+    private fun layout(
+        frame: Frame,
+        line: StoneLine.Line,
+        dots: List<Dot>,
+        pitch: Float,
+        stones: Int,
+        range: IntRange,
+    ): Layout {
+        val name = if (stones == SET_STONES) "sets" else "goals"
+        val margin = EDGE_MARGIN * pitch
+        val problem =
+            when {
+                dots.size != stones -> "$name: ${dots.size} dots"
+                dots.first().x < margin || dots.last().x > frame.width - 1 - margin -> "$name: bar at the frame edge"
+                dots.any { bareRodBeside(frame, line, it, pitch) } -> "$name: bare rod beside a dot"
+                else -> null
+            }
+        if (problem != null) return Layout(dots, emptyList(), problem)
+        val reach = (FREE_REACH * pitch).toInt()
+        val from = max(range.first, dots.first().x.toInt() - reach)
+        val to = min(range.last, dots.last().x.toInt() + reach)
+        return Layout(dots, if (from < to) rods(frame, line, dots, pitch, from, to) else emptyList(), null)
+    }
+
+    /**
+     * Goals from the goal bar: stones right of its one free stretch. The bar's length must match:
+     * about 6 pitches with all stones together (0 or 7), about 8 with the free rod between them.
+     */
+    private fun readGoals(
+        b: Layout,
+        pitch: Float,
+        problems: MutableList<String>,
+    ): Int? {
+        val gaps = gaps(b.dots, b.rods)
+        val span = (b.dots.last().x - b.dots.first().x) / pitch
+        return when {
+            gaps.size != 1 -> null.also { problems += "goals: ${gaps.size} free stretches" }
+            !regular(b.dots, b.rods, pitch) -> null.also { problems += "goals: stones not evenly spaced" }
+            else -> {
+                val goals = GOAL_STONES - gaps.single()
+                val expected = if (goals in 1 until GOAL_STONES) SPAN_SPLIT else SPAN_TOGETHER
+                if (span in expected) goals else null.also { problems += "goals: bar %.1f pitches long".format(span) }
+            }
+        }
+    }
+
+    /**
+     * Sets (stones 1-3) and timeouts (4-5) from the set bar, which a thin fixed stop between stones
+     * 3 and 4 keeps apart: they can touch across it. Gap g has g stones left of it: 0-2 split the
+     * sets, 4-5 the timeouts.
+     */
+    private fun readSets(
+        b: Layout,
+        pitch: Float,
+        problems: MutableList<String>,
+    ): Pair<Int?, Int?> {
+        val setGaps = gaps(b.dots, b.rods)
+        val stop = SET_SECTION in setGaps
+        val setBlock = b.dots.take(SET_SECTION)
+        val timeoutBlock = b.dots.drop(SET_SECTION)
+        var sets: Int? = null
+        var timeouts: Int? = null
+        val inSets = setGaps.filter { it < SET_SECTION }
+        when {
+            inSets.size > 1 -> problems += "sets: ${inSets.size} free stretches"
+            inSets.isEmpty() && !stop -> problems += "sets: no free rod"
+            !regular(setBlock, b.rods, pitch) -> problems += "sets: stones not evenly spaced"
+            else -> sets = inSets.singleOrNull() ?: SET_SECTION
+        }
+        val inTimeouts = setGaps.filter { it > SET_SECTION }
+        when {
+            inTimeouts.size > 1 -> problems += "timeouts: ${inTimeouts.size} free stretches"
+            inTimeouts.isEmpty() && !stop -> problems += "timeouts: no free rod"
+            !regular(timeoutBlock, b.rods, pitch) -> problems += "timeouts: stones not evenly spaced"
+            // Stones right of the rod are timeouts left; with the rod at the stop, none.
+            else -> timeouts = inTimeouts.singleOrNull()?.let { it - SET_SECTION } ?: 0
+        }
+        // One bar: when one section doesn't read, something on the bar is off, and the other
+        // section's reading can't be trusted either.
+        val s = sets ?: return null to null
+        val t = timeouts ?: return null to null
+        // The bar's length must match: shorter by the free stretch at either end that has no stone.
+        run {
+            val span = (b.dots.last().x - b.dots.first().x) / pitch
+            val ends = (if (s == 0) 1 else 0) + (if (t == TIMEOUT_SECTION) 1 else 0)
+            if (span !in SET_SPANS[ends]) {
+                problems += "sets: bar %.1f pitches long".format(span)
+                return null to null
+            }
+        }
+        return s to t
     }
 
     private fun fail(
@@ -386,67 +516,98 @@ class DotReader : CounterReader {
     }
 
     /**
-     * The bars' end caps glint like a dot, right next to the outermost stone: closer than any two
-     * stones can be. Of such a pair, the one further from its bar's middle is the cap.
+     * The row's blobs split into the set bar and the goal bar, left to right: at gaps wider than
+     * any inside a bar ([BAR_SPLIT]). A lone blob between or beside the bars is a stray; of more
+     * groups the two largest are the bars. With both bars run together (a stray bridging the gap
+     * between them), they split at the widest gap. Empty or one group when that's all there is.
      */
-    internal fun withoutEndCaps(
+    internal fun bars(
         dots: List<Dot>,
         pitch: Float,
-    ): List<Dot> {
-        if (dots.size < 2) return dots
-        val split = (1 until dots.size).maxBy { dots[it].x - dots[it - 1].x }
-        return listOf(dots.subList(0, split), dots.subList(split, dots.size)).flatMap { bar ->
-            val kept = bar.toMutableList()
-            val middle = (bar.first().x + bar.last().x) / 2
-            while (true) {
-                val i = (1 until kept.size).firstOrNull { kept[it].x - kept[it - 1].x < CAP_GAP * pitch } ?: break
-                val a = kept[i - 1]
-                val b = kept[i]
-                kept.remove(if (abs(a.x - middle) > abs(b.x - middle)) a else b)
-            }
-            kept
+    ): List<List<Dot>> {
+        val groups = mutableListOf<MutableList<Dot>>()
+        for (d in dots) {
+            if (groups.isEmpty() || d.x - groups.last().last().x > BAR_SPLIT * pitch) groups += mutableListOf(d) else groups.last() += d
         }
+        val big = groups.filter { it.size >= 2 }
+        if (big.size == 1 && big[0].size >= SET_STONES + GOAL_STONES - 2) {
+            val g = big[0]
+            val split = (1 until g.size).maxBy { g[it].x - g[it - 1].x }
+            return listOf(g.subList(0, split), g.subList(split, g.size))
+        }
+        return big
+            .withIndex()
+            .sortedByDescending { it.value.size }
+            .take(2)
+            .sortedBy { it.index }
+            .map { it.value }
     }
 
     /**
-     * With more blobs on the row than stones: a bar's outermost blob with no other blob within
-     * [LONE_GAP] pitches is a stone only if the rod
-     * comes out from under it where a stone's face ends: [STONE_EDGE] pitches from its centre. An
-     * end cap is narrower, the rod runs right into it; a glint or something lying on the board has
-     * no rod beside it, or only further off. Measured on recordings with the truth: stones 0.42 to
-     * 0.59, caps 0.21 to 0.33, 1.0 or more, or no rod at all.
+     * The ways to read a bar's blobs as stones. The bar's end caps glint like a dot right next to
+     * the outermost stone, and so does the rod's stub at the set bar's fixed stop, between two
+     * stones: two blobs closer than [CAP_GAP] pitches aren't both stones. A blob that close to both
+     * neighbours is the stub; of a pair, either may be the stone, so both choices are returned (up
+     * to [MAX_PAIRS] pairs). Keeping both would let a cap stand in for a stone whose dot was missed.
+     */
+    internal fun endCapVariants(
+        bar: List<Dot>,
+        pitch: Float,
+    ): List<List<Dot>> {
+        fun close(d: List<Dot>) = (1 until d.size).filter { d[it].x - d[it - 1].x < CAP_GAP * pitch }
+        val kept = bar.toMutableList()
+        while (true) {
+            val c = close(kept)
+            val inside = c.firstOrNull { it + 1 in c } ?: break
+            kept.removeAt(inside)
+        }
+        val pairs = close(kept).take(MAX_PAIRS).map { kept[it - 1] to kept[it] }
+        var variants = listOf(kept.toList())
+        for ((a, b) in pairs) variants = variants.flatMap { listOf(it - a, it - b) }
+        return variants
+    }
+
+    /**
+     * A bar's outermost blob with no other blob within [LONE_GAP] pitches is a stone only if the
+     * rod comes out from under it, towards the bar, where a stone's face ends: [STONE_EDGE] pitches
+     * from its centre. An end cap is narrower, the rod runs right into it; a glint or something
+     * lying on the board has no rod beside it, or only further off. Measured on recordings with the
+     * truth: stones 0.42 to 0.59, caps 0.21 to 0.33, 1.0 or more, or no rod at all.
+     *
+     * Checked whatever the count: a missed dot and a glint beside the bar add up to the right number
+     * of blobs and read wrong. A real stone that fails it leaves its bar a dot short, unread.
      */
     internal fun withoutLoneBlobs(
         frame: Frame,
         line: StoneLine.Line,
-        dots: List<Dot>,
+        bar: List<Dot>,
         pitch: Float,
+        /** All the bar's blobs: a blob near one of them isn't lone, even where [bar] leaves that one out. */
+        all: List<Dot> = bar,
     ): List<Dot> {
-        // Only when there is a blob too many: a stone's measured edge jitters by a tenth of a pitch
-        // with its dot's centre, too close to the caps' to drop blobs from a row that adds up.
-        val extra = dots.size - (SET_STONES + GOAL_STONES)
-        if (extra <= 0 || dots.size < 4) return dots
-        val split = (1 until dots.size).maxBy { dots[it].x - dots[it - 1].x }
-        val suspects =
-            listOf(dots.subList(0, split), dots.subList(split, dots.size)).flatMap { bar ->
-                if (bar.size < 2) return@flatMap emptyList()
-                listOf(0 to 1, bar.size - 1 to -1).mapNotNull { (i, inward) ->
-                    val e = bar[i]
-                    if (abs(bar[i + inward].x - e.x) <= LONE_GAP * pitch) return@mapNotNull null
-                    val edge = rodStart(frame, line, e, inward, pitch)
-                    if (edge != null && edge in STONE_EDGE) return@mapNotNull null
-                    // How unlike a stone: distance from a stone's edge, no rod at all the most.
-                    e to (edge?.let { abs(it - STONE_EDGE_TYPICAL) } ?: Float.MAX_VALUE)
-                }
-            }
-        val drop =
-            suspects
-                .sortedByDescending { it.second }
-                .take(extra)
-                .map { it.first }
-                .toSet()
-        return dots - drop
+        val kept = bar.toMutableList()
+        while (kept.size >= 2) {
+            val lone =
+                listOf(0 to 1, kept.size - 1 to -1).firstOrNull { (i, inward) ->
+                    val e = kept[i]
+                    all.none { it !== e && abs(it.x - e.x) <= LONE_GAP * pitch } &&
+                        rodStart(frame, line, e, inward, pitch)?.let { it in STONE_EDGE } != true
+                } ?: break
+            kept.removeAt(lone.first)
+        }
+        return kept
     }
+
+    /**
+     * A stone covers the rod under its face, so the rod shows no closer than [STONE_EDGE] to its
+     * dot's centre; a glint or a ring lying on the bare rod has rod right next to it.
+     */
+    private fun bareRodBeside(
+        frame: Frame,
+        line: StoneLine.Line,
+        e: Dot,
+        pitch: Float,
+    ): Boolean = listOf(-1, 1).any { dir -> rodStart(frame, line, e, dir, pitch)?.let { it < BARE_ROD } == true }
 
     /** Pitches from [e]'s centre, going [dir], to where the thin rod line shows for 3 columns; null within 3 pitches. */
     private fun rodStart(
@@ -481,12 +642,19 @@ class DotReader : CounterReader {
         return (my - slope * mx).toFloat() to slope.toFloat()
     }
 
-    /** Stone pitch: the median of the gaps between neighbouring dots that touch (the smaller ones). */
+    /**
+     * Stone pitch, from the gaps between neighbouring dots that touch (the smaller ones). A stray or
+     * the stop's rod stub splits a gap into short ones that drag a plain median down, so: the gap
+     * most others are within [PITCH_TOLERANCE] of (the larger on a tie), and the median of those.
+     */
     internal fun pitch(dots: List<Dot>): Float? {
         if (dots.size < 3) return null
         val gaps = (1 until dots.size).map { dots[it].x - dots[it - 1].x }.sorted()
         val touching = gaps.take(max(1, gaps.size - LARGE_GAPS))
-        return touching[touching.size / 2]
+
+        fun near(g: Float) = touching.filter { abs(it - g) <= PITCH_TOLERANCE * g }
+        val best = touching.maxWith(compareBy({ near(it).size }, { it }))
+        return near(best).let { it[it.size / 2] }
     }
 
     /** A free stretch of rod: [start] until [end] along the row. */
@@ -553,7 +721,8 @@ class DotReader : CounterReader {
             val b = dots[i].x
             val gap = (b - a) / pitch
             when {
-                rods.any { it.center in a..b } -> true
+                // Across a free stretch: at least its length plus a stone.
+                rods.any { it.center in a..b } -> gap >= MIN_FREE_GAP
                 else -> gap in TOUCHING
             }
         }
@@ -671,7 +840,6 @@ class DotReader : CounterReader {
 
         /** Where the rod comes out from under a stone, in pitches from its dot's centre. */
         val STONE_EDGE = 0.38f..0.75f
-        const val STONE_EDGE_TYPICAL = 0.52f
 
         /** Dark this close (in pitches, at least 3 px) above and below makes a thin rod line. */
         const val THIN_FLANK = 0.2f
@@ -698,8 +866,36 @@ class DotReader : CounterReader {
         /** Shortest free stretch, in pitches: physically about 1.8, less where it meets a stone. */
         const val MIN_ROD_PITCHES = 0.9f
 
-        /** Closer than this (in pitches) to its neighbour, a blob is an end cap, not a stone: caps sit about 0.85 from the last stone, stones 0.95 or more apart. */
+        /** Gaps wider than this (in pitches) separate the bars: inside a bar at most 5.2 (sets 3, timeouts 0), between them 8.4 or more. */
+        const val BAR_SPLIT = 6.8f
+
+        /**
+         * Goal bar length, first to last dot in pitches: with the free rod between the stones (goals 1-6;
+         * measured 7.2 to 8.3) and with all stones together (0 or 7; 5.9 to 6.4).
+         */
+        val SPAN_SPLIT = 6.95f..8.6f
+        val SPAN_TOGETHER = 5.6f..6.7f
+
+        /**
+         * Set bar length, by how many of its ends have no stone (sets 0, timeouts 2): measured 7.2 to
+         * 8.2, 5.9 to 6.6 and 4.4 to 5.0.
+         */
+        val SET_SPANS = listOf(6.95f..8.55f, 5.55f..6.85f, 4.1f..5.3f)
+
+        /** Closer than this (in pitches) to its neighbour, a blob may be an end cap or a stub rather than a stone: caps sit about 0.85 from the last stone, touching stones 0.87 or more apart. */
         const val CAP_GAP = 0.9f
+
+        /** At most this many close pairs per bar are read both ways (2^n ways). */
+        const val MAX_PAIRS = 3
+
+        /** Gaps within this share of each other count as the same pitch. */
+        const val PITCH_TOLERANCE = 0.1f
+
+        /** Rod this close (in pitches) to a dot's centre is bare rod, not the edge of a stone's face (measured 0.42 or more; a glint on the rod about 0.3). */
+        const val BARE_ROD = 0.34f
+
+        /** Dots across a free stretch are at least this many pitches apart: measured 2.0 or more. */
+        const val MIN_FREE_GAP = 1.8f
 
         /**
          * Neighbouring stones without rod between them are this many pitches apart: a stone sits

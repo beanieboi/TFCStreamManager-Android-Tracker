@@ -66,7 +66,10 @@ class CapStudyTest {
                 val ends = ends(found)
                 val where = "${session.name}#${r.n} ${truth.goals}/${truth.sets}/${truth.timeouts}"
                 if (right(dots)) {
-                    val kept = reader.withoutEndCaps(found, pitch)
+                    val kept =
+                        reader.bars(found, pitch).flatMap { b ->
+                            reader.endCapVariants(b, pitch).reduce { a, v -> a.filter { it in v } }
+                        }
                     for (e in ends) samples += sample(frame, line, pitch, found, e, if (e in kept) "stone" else "cap", where)
                 } else {
                     // One end blob too many: the one whose removal reads right is a cap, the others stones.

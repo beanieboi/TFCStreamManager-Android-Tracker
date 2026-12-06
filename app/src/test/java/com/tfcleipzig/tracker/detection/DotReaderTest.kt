@@ -61,11 +61,37 @@ class DotReaderTest {
         assertEquals(emptyList<String>(), wrong)
     }
 
-    /** A hand over the goal bar: dots missing, so no count rather than a wrong one. */
+    /** A hand over the goal bar: dots missing, so no goals rather than wrong ones; the set bar still reads. */
     @Test
-    fun aCoveredStoneReadsNothing() {
+    fun aCoveredStoneBlanksOnlyItsBar() {
         val r = DotReader().read(Drawing(3, 1, 0, coverGoalStone = 2).frame())
         assertNull("goals ${r.goals}", r.goals)
+        assertEquals(1 to 0, r.sets to r.timeouts)
+    }
+
+    /** A glint between the bars or beside them never makes a count wrong, wherever it sits. */
+    @Test
+    fun aStrayDotNeverReadsWrong() {
+        val reader = DotReader()
+        val wrong = mutableListOf<String>()
+        for ((goals, sets, timeouts) in listOf(Triple(3, 1, 0), Triple(0, 3, 2), Triple(7, 0, 1), Triple(5, 2, 2))) {
+            for (x in 60..600 step 6) {
+                val r = reader.read(Drawing(goals, sets, timeouts, strays = listOf(x.toFloat())).frame())
+                val got = listOf(r.goals, r.sets, r.timeouts)
+                val want = listOf(goals, sets, timeouts)
+                if (want.indices.any { got[it] != null && got[it] != want[it] }) wrong += "$want stray at $x -> $got ${r.problems}"
+            }
+        }
+        assertEquals(emptyList<String>(), wrong)
+    }
+
+    /** Only the goal bar in view (the set bar covered or out of frame): the goals still read. */
+    @Test
+    fun readsTheGoalBarAlone() {
+        val r = DotReader().read(Drawing(4, 2, 1, setBar = false).frame())
+        assertEquals(4, r.goals)
+        assertNull(r.sets)
+        assertNull(r.timeouts)
     }
 
     /** End A counters as the camera sees them, upright. */
@@ -80,6 +106,10 @@ class DotReaderTest {
         val coverGoalStone: Int = -1,
         /** Black dots on the green stones instead of pink ones. */
         val blackDots: Boolean = false,
+        /** White glints on the row at these x, without a stone. */
+        val strays: List<Float> = emptyList(),
+        /** Draw the set bar. */
+        val setBar: Boolean = true,
     ) {
         private val w = 640
         private val h = 480
@@ -96,9 +126,11 @@ class DotReaderTest {
             val stop = 5.0f
             for (i in 0 until timeouts) setStones += stop + 0.5f + i
             for (i in 0 until 2 - timeouts) setStones += stop + 0.5f + timeouts + 1.8f + i
-            slot(set0, 9.3f)
-            rod(set0, 9.3f)
-            setStones.forEachIndexed { i, at -> stone(set0 + at * p, green = i != 2, dot = true) }
+            if (setBar) {
+                slot(set0, 9.3f)
+                rod(set0, 9.3f)
+                setStones.forEachIndexed { i, at -> stone(set0 + at * p, green = i != 2, dot = true) }
+            }
 
             // Goal bar: 8.94 pitches from x 360. 7 - goals stones left, 1.94 free, goals stones right.
             val goal0 = 360f
@@ -107,6 +139,7 @@ class DotReaderTest {
             val goalStones = (0 until 7 - goals).map { it.toFloat() } + (0 until goals).map { 7 - goals + 1.94f + it }
             // End A: black goal stones, the 5th from the right green.
             goalStones.forEachIndexed { i, at -> stone(goal0 + at * p, green = i == 2, dot = i != coverGoalStone) }
+            for (x in strays) disc(x, y(x), p * 0.22f, rgb(235, 235, 235))
 
             if (noise > 0) {
                 val random = Random(seed)
@@ -158,6 +191,21 @@ class DotReaderTest {
                     val dx = x + 0.5f - (left + p / 2)
                     val dy = y + 0.5f - c
                     if (dx * dx + dy * dy <= r * r) set(x, y, dotColour)
+                }
+            }
+        }
+
+        private fun disc(
+            cx: Float,
+            cy: Float,
+            r: Float,
+            c: Int,
+        ) {
+            for (y in (cy - r).toInt()..(cy + r).toInt()) {
+                for (x in (cx - r).toInt()..(cx + r).toInt()) {
+                    val dx = x + 0.5f - cx
+                    val dy = y + 0.5f - cy
+                    if (dx * dx + dy * dy <= r * r) set(x, y, c)
                 }
             }
         }
