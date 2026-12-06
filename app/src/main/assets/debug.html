@@ -14,8 +14,11 @@
     .picture { position: sticky; top: 12px; }
   }
   .card { background: var(--card); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
-  .reading { font-size: 22px; font-variant-numeric: tabular-nums; }
-  .reading b { font-size: 28px; }
+  /* Fixed heights: the reading switches between numbers and "?" and the problems come and go; the
+     page below must not jump. The sub line keeps room for three lines and cuts off the rest. */
+  .reading { font-size: 22px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; height: 36px; line-height: 36px; }
+  .reading b { font-size: 28px; display: inline-block; min-width: 1ch; text-align: center; }
+  #readingSub { line-height: 17px; height: 51px; overflow: hidden; }
   .sub { color: var(--dim); font-size: 13px; margin-top: 4px; }
   .target { font-size: 26px; margin: 6px 0 10px; }
   .target b { font-size: 34px; color: #6c6; }

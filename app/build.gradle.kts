@@ -63,3 +63,6 @@ dependencies {
     androidTestImplementation(libs.androidx.test.rules)
     androidTestImplementation(libs.androidx.test.ext.junit)
 }
+
+// DotSimulationTest holds every labelled recorded frame in memory (about 2000 frames on 2026-12-06).
+tasks.withType<Test>().configureEach { maxHeapSize = "4g" }
