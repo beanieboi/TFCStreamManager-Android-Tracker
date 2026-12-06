@@ -22,7 +22,7 @@ set up a new one. Everything here was done on the first tracker phone on 2026-11
 | **fastbootd** (userspace fastboot, in recovery) | `adb reboot fastboot`; or recovery → "Enter fastboot" | flash `system` and `vendor` (logical partitions in `super`) |
 | bootloader fastboot (LK) | `adb reboot bootloader`; or recovery → "Reboot to bootloader" | flash `boot`, `vbmeta`, whole `super`; **not** `system`/`vendor` on their own |
 | recovery | hold **Power + Volume Up** about 12 s | menu to reboot, enter fastboot, factory reset |
-| charger mode | power arrives at a phone that is off | with the tracker boot image: restarts into Android by itself once the battery is at 20 % (and 3.7 V) |
+| charger mode | power arrives at a phone that is off | with the tracker boot image: restarts into Android by itself once the battery is at 5 % (and 3.7 V) |
 
 - **Getting out of anything:** holding **Power 10–15 s** is a hardware cold reset (boot reason
   `reboot_longkey`). A 4 s press in charger mode starts the boot normally.
@@ -109,7 +109,7 @@ What goes on a tracker phone (set up this way on 2026-11-25):
 
 | partition | what | from |
 |---|---|---|
-| `boot` | Linux 6.12 with the WP5 drivers: autostart from charger mode, battery kept at 20–80 % | WP5 kernel port, built with `KPOC_AUTOBOOT_MV=3700 KPOC_AUTOBOOT_SOC=20 CHARGE_STOP_SOC=80 SHUTDOWN_SOC=20` (kernel command line `mtk_charger.kpoc_autoboot_mv=3700 mtk_charger.kpoc_autoboot_soc=20 mtk_charger.charge_stop_soc=80 mt6357_battery.shutdown_soc=20`) |
+| `boot` | Linux 6.12 with the WP5 drivers: autostart from charger mode (from 5 %), battery kept at 70–80 % | WP5 kernel port, built with `KPOC_AUTOBOOT_MV=3700 KPOC_AUTOBOOT_SOC=5 CHARGE_STOP_SOC=80 SHUTDOWN_SOC=70` (kernel command line `mtk_charger.kpoc_autoboot_mv=3700 mtk_charger.kpoc_autoboot_soc=5 mtk_charger.charge_stop_soc=80 mt6357_battery.shutdown_soc=70`) |
 | `system` | TrebleDroid `ci-20250617`, Android 16, userdebug: `adb root` works | `system-td-arm64-vanilla.img.xz` from [TrebleDroid's releases](https://github.com/TrebleDroid/treble_experimentations/releases/tag/ci-20250617), plus the TEE fix below |
 | `vendor` | stock Android 11 vendor from the WP5 port, `/data` not encrypted | already on phones from the WP5 port; TrebleDroid doesn't boot yet with encrypted `/data` on this phone |
 

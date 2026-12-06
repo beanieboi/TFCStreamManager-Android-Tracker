@@ -78,19 +78,21 @@ adb shell dumpsys battery reset      # back
 Plugged in while off, the bootloader starts charger mode, and without help the phone stays there
 until someone holds the power button. The tracker boot image does it in the kernel: MediaTek's
 charger driver restarts the phone from charger mode once USB power is there, the battery is at
-3.7 V or more and at 20 % or more (two checks in a row, at least 20 s after start). A restart from charger mode boots
+3.7 V or more and at 5 % or more (two checks in a row, at least 20 s after start). A restart from charger mode boots
 Android normally: the bootloader only chooses charger mode when power arrives at a phone that is
 off.
 
-- **Switch:** kernel command line `mtk_charger.kpoc_autoboot_mv=3700 mtk_charger.kpoc_autoboot_soc=20`,
-  set when the boot image is built (`KPOC_AUTOBOOT_MV=3700 KPOC_AUTOBOOT_SOC=20` in the WP5 port's
+- **Switch:** kernel command line `mtk_charger.kpoc_autoboot_mv=3700 mtk_charger.kpoc_autoboot_soc=5`,
+  set when the boot image is built (`KPOC_AUTOBOOT_MV=3700 KPOC_AUTOBOOT_SOC=5` in the WP5 port's
   build script). 0 or missing: off, the phone
   waits in charger mode as usual.
 - **Nothing on `/system`:** it survives GSI updates and wipes, and the GSI stays as TrebleDroid
   ships it (apart from the TEE fix in docs/flashing.md).
-- **Why also 20 %:** while charging the battery voltage reads far above its resting value (4 A
-  into an empty battery: 4.0 V after 30 s), so 3.7 V alone started a drained phone at 2 %. 20 % is
-  the low-battery shutdown limit, so a phone never starts into the range where it would switch off.
+- **Why also 5 %:** while charging the battery voltage reads far above its resting value (4 A
+  into an empty battery: 4.0 V after 30 s), so 3.7 V alone started a drained phone at 2 %. A phone
+  that comes back on power should start right away, but never with an almost empty battery. Until
+  15 % the app keeps the camera off (`BatteryGate`) so the phone charges first; on a wall charger
+  that takes minutes. (Until 2026-12-03 the gate was 20 %, the old shutdown limit.)
 - **Why 3.7 V:** with a nearly empty battery the bootloader refuses a normal boot (at about
   3.45 V and below it switches the phone off instead). Restarting right away would leave a
   drained phone off for good; waiting in charger mode until 3.7 V lets it charge first.
@@ -104,22 +106,28 @@ off.
   since then it waits for 20 % (tested on 2026-11-26: a 99 % gate kept the phone in charger mode,
   20 % at 78 % restarted it with `soc=78 >= 20 %` in the log).
 
-## Battery limits (20–80 %)
+## Battery limits (70–80 %)
 
-The tracker boot image keeps the battery between 20 and 80 %, also in the kernel, so power can
-simply be cut:
+The tracker boot image keeps the battery between 70 and 80 %, also in the kernel, so power can
+simply be cut. A phone whose power is cut runs on until it drops below 70 % and then switches
+off, so it doesn't sit there for days until the battery is empty; when power comes back it starts
+again (see above):
 
 - **Charge limit:** charging stops at 80 % and starts again at 75 %. In between the phone runs
   from USB and the battery current is 0. Android shows "not charging" (status 4) while plugged
   in; the app still sees power (`EXTRA_PLUGGED`), so `PowerIdle` doesn't kick in. Kernel log:
   `wp5: charge limit: soc=80 >= 80 %, charging stopped` / `... charging again`.
-- **Low-battery shutdown:** on battery below 20 % the kernel reports the battery as empty
+- **Shutdown on battery:** on battery below 70 % the kernel reports the battery as empty
   (capacity 0, level critical) and Android shuts down cleanly ("Shutting down" on screen). Only
   without power and not in the first 2 minutes after boot; on a weak charger the battery can sink
-  below 20 % without a shutdown. Kernel log: `wp5: on battery at 16 % < 20 %: reporting empty`.
-  When power comes back the phone restarts by itself (see above).
+  below 70 % without a shutdown. Kernel log: `wp5: on battery at 69 % < 70 %: reporting empty`.
+  When power comes back the phone restarts by itself (see above). Until 2026-12-03 the limit was
+  20 %: on battery the phones took more than a day to get there.
+- **Using a phone on battery:** below 70 % a phone switched on without power turns itself off again
+  after 2 minutes. To set one up away from power, plug it in or raise the limit until the next boot
+  (as root): `echo 0 > /sys/module/mt6357_battery/parameters/shutdown_soc`.
 - **Switches:** kernel command line `mtk_charger.charge_stop_soc=80` and
-  `mt6357_battery.shutdown_soc=20` (`CHARGE_STOP_SOC=80 SHUTDOWN_SOC=20` in the build script);
+  `mt6357_battery.shutdown_soc=70` (`CHARGE_STOP_SOC=80 SHUTDOWN_SOC=70` in the build script);
   0 or missing: off. Both can be changed until the next boot as root:
   `echo 70 > /sys/module/mtk_charger/parameters/charge_stop_soc`.
 - **Seen on 2026-11-25:** limit set to 65 % at 69 % → charging stopped, current 0; back to 80 % →
