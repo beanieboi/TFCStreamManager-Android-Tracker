@@ -5,7 +5,7 @@ import kotlin.random.Random
 
 /**
  * Guided recording, for data to tune the reader offline: asks for one stone combination after the
- * other (every one of goals × sets × timeouts, shuffled, each with a [Style]), and once the person
+ * other ([plan]: the bar states that read worst, shuffled, each with a [Style]), and once the person
  * says they are set, keeps [frames] readings at the current camera settings with that truth. The
  * caller records them; this only says what to ask for and when a combination is done, and tallies
  * how the reader did.
@@ -49,11 +49,7 @@ class Collector(
 
     enum class Phase { SET_STONES, RECORDING }
 
-    val positions: List<Position> =
-        (0..GOALS)
-            .flatMap { g -> (0..SETS).flatMap { s -> (0..TIMEOUTS).map { t -> Triple(g, s, t) } } }
-            .shuffled(Random(seed))
-            .mapIndexed { i, (g, s, t) -> Position(g, s, t, Style.entries[i % Style.entries.size]) }
+    val positions: List<Position> = plan().shuffled(Random(seed))
 
     var phase = Phase.SET_STONES
         private set
@@ -117,5 +113,36 @@ class Collector(
         const val GOALS = 7
         const val SETS = 3
         const val TIMEOUTS = 2
+
+        /**
+         * Set bar states (sets to timeouts) that read worst on the recordings or were hardly
+         * recorded (DotSimulationTest, 2026-12-06): 15-27 % unread, 0/1 only 9 frames. Each comes
+         * in every [Style]; the rest once.
+         */
+        val HARD_SET_BAR = listOf(0 to 0, 0 to 1, 0 to 2, 1 to 1, 3 to 0, 3 to 1, 2 to 2)
+        val EASY_SET_BAR = listOf(1 to 0, 1 to 2, 2 to 0, 2 to 1, 3 to 2)
+
+        /**
+         * Goals, weighted the same way: 0, 1 and 6 (a lone stone or all at one end) 22-27 %
+         * unread, 5 15 %, 2 and 4 nearly always read. As often as each is listed.
+         */
+        val GOAL_WEIGHTS = listOf(0, 1, 6, 5, 0, 1, 6, 5, 0, 1, 6, 3, 7, 0, 1, 6, 5, 3, 7, 2, 0, 1, 6, 5, 7, 4)
+
+        /**
+         * The targeted plan instead of all 96 combinations: the bars read on their own, so a
+         * combination of goals and set bar adds nothing; what counts is each bar's state and style.
+         * Hard set bar states in all three styles, easy ones in one; goals spread over them so each
+         * hard goal value comes in every style.
+         */
+        fun plan(): List<Position> {
+            val styles = Style.entries
+            val setBar =
+                (
+                    HARD_SET_BAR.flatMap { st ->
+                        styles.map { st to it }
+                    } + EASY_SET_BAR.mapIndexed { i, st -> st to styles[i % styles.size] }
+                ).sortedBy { it.second }
+            return setBar.mapIndexed { i, (st, style) -> Position(GOAL_WEIGHTS[i], st.first, st.second, style) }
+        }
     }
 }

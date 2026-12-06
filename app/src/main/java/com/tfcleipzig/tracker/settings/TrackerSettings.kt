@@ -136,7 +136,9 @@ class TrackerSettings(
         const val KEY_FRAME_WIDTH = "frame_width"
         const val KEY_NOISE = "noise"
         const val KEY_LENS = "lens_diopters"
-        const val KEY_COLLECT_STEP = "collect_step"
+
+        // "collect_step" counted through all 96 combinations before the targeted plan; ignored.
+        const val KEY_COLLECT_STEP = "collect_plan_step"
         const val KEY_EDGE = "edge"
     }
 }

@@ -81,6 +81,16 @@ class DotSimulationTest {
         val tallies = linkedMapOf<String, Tally>()
         val problems = linkedMapOf<String, MutableMap<String, Int>>()
         val wrongs = mutableListOf<String>()
+        val perState = sortedMapOf<String, IntArray>()
+
+        fun outcome(
+            want: Any,
+            got: Any?,
+        ) = when (got) {
+            null -> 1
+            want -> 0
+            else -> 2
+        }
 
         fun run(
             sim: String,
@@ -104,6 +114,16 @@ class DotSimulationTest {
             val dots = reader.dots(s.frame)
             val base = reader.read(s.frame, dots)
             run("$kind: as recorded", s, base)
+            if (kind == "recorded") {
+                // Per bar state: a bar reads on its own, so goals and (sets, timeouts) separately.
+                val g = s.want[0]
+                if (g != null) perState.getOrPut("goals $g") { IntArray(3) }[outcome(g, base.goals)]++
+                val st = s.want[1]?.let { a -> s.want[2]?.let { b -> a to b } }
+                if (st != null) {
+                    val got = if (base.sets == null || base.timeouts == null) null else base.sets to base.timeouts
+                    perState.getOrPut("sets ${st.first} timeouts ${st.second}") { IntArray(3) }[outcome(st, got)]++
+                }
+            }
             // Perturbations split by how the frame read unchanged: "clean" read fully and right.
             val clean = listOf(base.goals, base.sets, base.timeouts) == s.want
             val src = "$kind/" + if (clean) "clean" else "unread"
@@ -157,6 +177,9 @@ class DotSimulationTest {
                             .take(5)
                     if (p.isNotEmpty()) appendLine("%-34s   problems: %s".format("", p.joinToString { "${it.key} ${it.value}" }))
                 }
+                appendLine()
+                appendLine("recorded, as recorded, per bar state: frames, read, unread, wrong")
+                for ((k, v) in perState) appendLine("  %-24s %5d %5d %5d %3d".format(k, v.sum(), v[0], v[1], v[2]))
                 appendLine()
                 appendLine("wrong reads (${wrongs.size}):")
                 wrongs.take(200).forEach { appendLine("  $it") }

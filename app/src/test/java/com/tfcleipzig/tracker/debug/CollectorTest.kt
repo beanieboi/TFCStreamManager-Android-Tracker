@@ -4,7 +4,6 @@ import com.tfcleipzig.tracker.debug.Collector.Command
 import com.tfcleipzig.tracker.detection.TableEndReader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CollectorTest {
@@ -15,17 +14,17 @@ class CollectorTest {
     ) = TableEndReader.Reading(g, s, t, null, null, null)
 
     @Test
-    fun coversEveryCombinationOnce() {
-        val c = Collector(seed = 1)
-        assertEquals(8 * 4 * 3, c.positions.size)
-        assertEquals(
-            c.positions.size,
-            c.positions
-                .map { Triple(it.goals, it.sets, it.timeouts) }
-                .toSet()
-                .size,
-        )
-        assertTrue(Collector.Style.entries.all { s -> c.positions.any { it.style == s } })
+    fun planCoversEveryBarStateAndTheHardOnesInEveryStyle() {
+        val p = Collector(seed = 1).positions
+        assertEquals(26, p.size)
+        assertEquals((0..7).toSet(), p.map { it.goals }.toSet())
+        assertEquals(12, p.map { it.sets to it.timeouts }.toSet().size)
+        val styles = Collector.Style.entries.toSet()
+        for (st in Collector.HARD_SET_BAR) {
+            assertEquals("$st", styles, p.filter { it.sets to it.timeouts == st }.map { it.style }.toSet())
+        }
+        for (g in listOf(0, 1, 5, 6)) assertEquals("goals $g", styles, p.filter { it.goals == g }.map { it.style }.toSet())
+        assertEquals("no duplicates", p.size, p.toSet().size)
     }
 
     @Test
