@@ -52,6 +52,14 @@ of the goal bar, in pitches. Digital zoom crops around the frame centre, so aim 
 the centre, then zoom until the margins are small but not zero. A bar touching the edge is not
 read. Zoom is free up to the camera's 4×.
 
+Zoom and lens position are found once and kept: a phone that was never focused focuses on the
+counters and saves the lens; the first calibration (or one started by hand) picks the zoom. When
+the counters are lost and the phone recalibrates by itself, it keeps the saved zoom and only
+looks for rotation and exposure (`Calibrator(keepZoom = true)`); the light changes over the day,
+the mount doesn't. `DotSimulationTest` scales the recorded frames about their centre: ×0.7 to
+×1.07 read as well as recorded (0 wrong on clean frames), ×1.15 loses about half to the goal bar
+at the frame edge, ×1.3 nearly everything.
+
 ## Tests
 
 | Test | What |
@@ -92,7 +100,6 @@ JPEG scaling gives 75/78 counters right and 0 wrong.
 
 - Remember bar geometry over frames (the housing doesn't move on a fixed mount) and only accept
   a count after N agreeing frames; that removes the remaining single-frame wrong readings.
-- Keep reading the uncovered bar when a hand covers the other one.
 - `StoneLine.greenBlobs` is most of the read time on the phone; it scans all chroma pixels.
 
 ## Dot reader
@@ -103,8 +110,20 @@ ones. One dot is one stone, so `DotReader` counts instead of measuring run lengt
 1. Dots: small round blobs, bright and colourless (white) or clearly red (pink).
 2. The counter row: the line most dots of one size sit on (a vote over slopes up to ±0.15, then a
    least-squares fit and a fresh pick from all dots, since the camera is rolled about 4°).
-3. Bars: split at the widest gap; a blob closer than 0.9 stones to its neighbour is an end cap and
-   dropped. Exactly 5 + 7 dots, or nothing is read.
+3. Bars: split at gaps wider than 6.8 pitches (inside a bar at most 5.2, between the bars 8.4 or
+   more, measured on the 2026-12-05 recordings); of more groups the two largest are the bars, and
+   one group alone is a bar only if its dots say which. Each bar is read on its own, so a hand or a
+   stray on one bar leaves the other's counts:
+   - the stop's rod stub (a blob closer than 0.9 pitches to both neighbours) is dropped;
+   - of a pair closer than 0.9 pitches (end cap, stub, stray) either may be the stone: both are
+     read, and a count stands only if every choice that gives one agrees;
+   - an outermost blob with no other blob within 1.2 pitches must have the rod come out from under
+     it like from a stone, whatever the count (a missed dot plus a glint add up to the right number);
+   - no dot may have bare rod closer than 0.34 pitches (a stone covers the rod under its face);
+   - exactly 5 or 7 dots, free stretches at least 1.8 pitches dot to dot, and the bar's length must
+     fit its count (goal bar about 6 pitches with 0 or 7, about 8 otherwise; set bar 4.4 to 8.2 by
+     which ends have no stone). If sets or timeouts fails, the set bar reads neither.
+
 4. Free rod: a thin bright line with dark above and below, away from the stones. Its position gives
    the split, including all stones at one end (goals 0 or 7).
 5. Counts as before: goals right of the goal bar's free rod; sets left of the set bar's first free
@@ -115,3 +134,10 @@ recordings with the new dots (136 labelled frames, end A): both 111 correct; the
 frame wrong (goals 2 as 1), the dot reader none. Its other "wrong" frames were labelling slips.
 `DotReaderPhotosTest` checks it never reads a reference photo wrong (photos with old dots may stay
 unread).
+
+`DotSimulationTest` (`SIM=1`) replays every labelled recorded frame and the stills with faults
+added: one row dot dropped, a stray dot on, left or right of the row, light, colour and noise. On
+2026-12-06 (878 recorded frames): as recorded 697 read fully, 0 wrong (before per-bar reading 680,
+0 wrong); with faults 12 wrong frames out of about 25,000 (before 105), all but 3 on frames that
+already had a missed dot or a persistent extra blob. What is left needs the bar geometry per phone
+(a missed outer dot with a cap or glint beside it is consistent within one frame).

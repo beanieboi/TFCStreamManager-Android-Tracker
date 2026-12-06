@@ -133,6 +133,16 @@ class CalibratorTest {
         assertEquals(3.25f, result.zoom, 0.01f)
     }
 
+    /** A recalibration of a set-up phone: exposure follows the light, the zoom stays. */
+    @Test
+    fun keepsTheSavedZoomWhenAsked() {
+        val camera = FakeCamera(zoom = 1f, best = Calibrator.DEFAULT_EXPOSURE.value * 4)
+        val result = run(camera, Calibrator(1f..4f, startZoom = 2.5f, keepZoom = true)) as Command.Done
+        assertEquals(2.5f, result.zoom, 0.001f)
+        assertEquals(2.5f, camera.zoom, 0.001f)
+        assertEquals(1.0, result.exposure.value / camera.best, 0.01)
+    }
+
     @Test
     fun keepsTheMarginAtTheChosenZoom() {
         val camera = FakeCamera(zoom = 1f)

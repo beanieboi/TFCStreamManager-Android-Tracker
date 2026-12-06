@@ -32,6 +32,9 @@ import kotlin.math.min
  * confidence of the frames that agree with the most common reading, over all frames. A setting
  * that reads steadily beats one that flickers between values, and both beat one that reads
  * nothing.
+ *
+ * With [keepZoom] only steps 1 and 2 run, at the saved zoom: zoom and focus don't change at a
+ * table, only the light does.
  */
 class Calibrator(
     private val zoomRange: ClosedFloatingPointRange<Float>,
@@ -41,6 +44,8 @@ class Calibrator(
     private val settleFrames: Int = 10,
     private val measureFrames: Int = 20,
     private val marginPitches: Float = 1.5f,
+    /** Only rotation and exposure: the zoom stays at [startZoom] (a recalibration of a set-up phone). */
+    private val keepZoom: Boolean = false,
 ) {
     sealed interface Command {
         data class Zoom(
@@ -85,7 +90,7 @@ class Calibrator(
     private val otherWindows = mutableMapOf<Rotation, MutableList<TableEndReader.Reading>>()
 
     private val zooms =
-        (listOf(startZoom) + FIND_ZOOMS.filter { abs(it - startZoom) > 0.1f })
+        (listOf(startZoom) + if (keepZoom) emptyList() else FIND_ZOOMS.filter { abs(it - startZoom) > 0.1f })
             .filter { it in zoomRange }
 
     /** Find order: every zoom at the start exposure, then at the others. */
@@ -224,7 +229,12 @@ class Calibrator(
             factors
                 .getOrNull(factors.size / 2)
                 ?.let { (floor(zoom * it / ZOOM_STEP) * ZOOM_STEP).coerceIn(zoomRange.start, zoomRange.endInclusive) }
-        if (target == null || abs(target - zoom) < ZOOM_STEP) return done(bestReadings, bestScore, listOf(Command.SetExposure(exposure)))
+        if (keepZoom ||
+            target == null ||
+            abs(target - zoom) < ZOOM_STEP
+        ) {
+            return done(bestReadings, bestScore, listOf(Command.SetExposure(exposure)))
+        }
         phase = Phase.ZOOM
         zoomFrom = zoom
         zoom = target

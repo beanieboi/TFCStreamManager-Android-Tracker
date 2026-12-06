@@ -425,8 +425,11 @@ class MainActivity : AppCompatActivity() {
         tracker = ExposureTracker(settings.stoneLuma, e)
     }
 
-    /** Finds zoom and exposure for the counters (see [Calibrator]); replaces a running one. */
-    private fun startCalibration() {
+    /**
+     * Finds zoom and exposure for the counters (see [Calibrator]); replaces a running one. With
+     * [keepZoom] the saved zoom stays: an automatic recalibration only follows the light.
+     */
+    private fun startCalibration(keepZoom: Boolean = false) {
         if (settings.hold) {
             calibration = "held: not calibrating (hold is on)"
             Log.i(TAG, "calibration skipped, hold is on")
@@ -436,10 +439,10 @@ class MainActivity : AppCompatActivity() {
         manual = null
         tracker = null
         val zoomRange = camera.zoomRange() ?: return
-        val c = Calibrator(zoomRange, settings.zoom, settings.exposure, settings.rotation)
+        val c = Calibrator(zoomRange, settings.zoom, settings.exposure, settings.rotation, keepZoom = keepZoom)
         lost.reset()
         calibrator = c
-        Log.i(TAG, "calibration started")
+        Log.i(TAG, "calibration started${if (keepZoom) " at the saved zoom" else ""}")
         applyCalibration(c, c.start())
     }
 
@@ -906,7 +909,7 @@ class MainActivity : AppCompatActivity() {
                     // While exposure is set by hand, a bad value must not start a calibration.
                     if (lost.update(s.counters) && manual == null && !settings.hold) {
                         Log.i(TAG, "counters lost for $LOST_FRAMES readings, recalibrating")
-                        runOnUiThread { if (calibrator == null && sweep == null) startCalibration() }
+                        runOnUiThread { if (calibrator == null && sweep == null) startCalibration(keepZoom = settings.calibrated) }
                     } else {
                         scoreSync.update(s.counters)?.let(::sendScore)
                         val t = tracker
